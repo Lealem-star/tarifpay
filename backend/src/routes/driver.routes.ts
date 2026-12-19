@@ -1,0 +1,196 @@
+import bcrypt from 'bcryptjs';
+import { LanguageCode, PaymentViewMode, ThemePreference } from '@prisma/client';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { requireAuth } from '../middleware/auth';
+import { asyncHandler, HttpError } from '../middleware/error';
+import { serializeDriver } from '../utils/driverSerializer';
+import { buildDriverBootstrap } from './auth.routes';
+
+export const driverRouter = Router();
+
+driverRouter.use(requireAuth);
+
+const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
+  carModel: z.string().trim().min(1, 'Select your car model.').max(64),
+  plateNumber: z
+    .string()
+    .trim()
+    .min(3, 'Enter your plate number.')
+    .max(32)
+    .transform((v) => v.toUpperCase()),
+});
+
+const changePinSchema = z.object({
+  newPin: z.string().regex(/^\d{6}$/, 'PIN must be 6 digits.'),
+});
+
+const updateSettingsSchema = z.object({
+  paymentMode: z.nativeEnum(PaymentViewMode).optional(),
+  offlinePayments: z.boolean().optional(),
+  voiceEnabled: z.boolean().optional(),
+  vibrationEnabled: z.boolean().optional(),
+  nextStopEnabled: z.boolean().optional(),
+  theme: z.nativeEnum(ThemePreference).optional(),
+  language: z.nativeEnum(LanguageCode).optional(),
+});
+
+const FALLBACK_TOP_DRIVERS = [
+  { initials: 'JO', driverCode: 'D-606040', score: 100 },
+  { initials: 'YM', driverCode: 'D-836273', score: 100 },
+  { initials: 'BY', driverCode: 'D-392389', score: 92 },
+  { initials: 'SG', driverCode: 'D-750869', score: 76 },
+  { initials: 'TT', driverCode: 'D-873330', score: 76 },
+  { initials: 'TE', driverCode: 'D-235848', score: 76 },
+  { initials: 'SA', driverCode: 'D-410406', score: 64 },
+  { initials: 'BA', driverCode: 'D-828013', score: 58 },
+  { initials: 'AK', driverCode: 'D-188095', score: 58 },
+  { initials: 'EA', driverCode: 'D-612945', score: 58 },
+];
+
+driverRouter.get(
+  '/me',
+  asyncHandler(async (req, res) => {
+    const bootstrap = await buildDriverBootstrap(req.driverId!);
+    res.json(bootstrap);
+  }),
+);
+
+driverRouter.patch(
+  '/profile',
+  asyncHandler(async (req, res) => {
+    const input = updateProfileSchema.parse(req.body);
+    const updated = await prisma.driver.update({
+      where: { id: req.driverId! },
+      data: input,
+    });
+    res.json({ driver: serializeDriver(updated) });
+  }),
+);
+
+driverRouter.patch(
+  '/pin',
+  asyncHandler(async (req, res) => {
+    const { newPin } = changePinSchema.parse(req.body);
+    const pinHash = await bcrypt.hash(newPin, 10);
+    await prisma.driver.update({
+      where: { id: req.driverId! },
+      data: { pinHash },
+    });
+    res.json({ ok: true, message: 'PIN changed' });
+  }),
+);
+
+driverRouter.patch(
+  '/settings',
+  asyncHandler(async (req, res) => {
+    const input = updateSettingsSchema.parse(req.body);
+    const updated = await prisma.driver.update({
+      where: { id: req.driverId! },
+      data: input,
+    });
+    res.json({ driver: serializeDriver(updated) });
+  }),
+);
+
+driverRouter.get(
+  '/performance',
+  asyncHandler(async (req, res) => {
+    const period = req.query.period === 'week' ? 'week' : 'day';
+    const target = period === 'week' ? 300 : 50;
+
+    // Africa/Addis_Ababa is UTC+3 year-round
+    const now = new Date();
+    const addisOffsetMs = 3 * 60 * 60 * 1000;
+    const addisNow = new Date(now.getTime() + addisOffsetMs);
+    const startOfAddisDay = new Date(
+      Date.UTC(addisNow.getUTCFullYear(), addisNow.getUTCMonth(), addisNow.getUTCDate()) -
+        addisOffsetMs,
+    );
+    const since =
+      period === 'week'
+        ? new Date(startOfAddisDay.getTime() - 6 * 24 * 60 * 60 * 1000)
+        : startOfAddisDay;
+
+    const deposits = await prisma.transaction.count({
+      where: {
+        driverId: req.driverId!,
+        type: 'FARE',
+        status: 'COMPLETED',
+        createdAt: { gte: since },
+      },
+    });
+
+    const grouped = await prisma.transaction.groupBy({
+      by: ['driverId'],
+      where: {
+        type: 'FARE',
+        status: 'COMPLETED',
+        createdAt: { gte: since },
+      },
+      _count: { id: true },
+      orderBy: { _count: { id: 'desc' } },
+      take: 10,
+    });
+
+    const driverIds = grouped.map((g) => g.driverId);
+    const drivers =
+      driverIds.length > 0
+        ? await prisma.driver.findMany({
+            where: { id: { in: driverIds } },
+            select: { id: true, fullName: true, driverCode: true },
+          })
+        : [];
+    const byId = new Map(drivers.map((d) => [d.id, d]));
+
+    const realTop = grouped
+      .map((g) => {
+        const d = byId.get(g.driverId);
+        if (!d) return null;
+        const parts = d.fullName.trim().split(/\s+/);
+        const initials =
+          parts.length >= 2
+            ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+            : d.fullName.slice(0, 2).toUpperCase();
+        const pct = Math.min(100, Math.max(10, Math.round((g._count.id / target) * 100)));
+        return {
+          initials,
+          driverCode: `D-${d.driverCode}`,
+          deposits: g._count.id,
+          score: pct,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const existingCodes = new Set(realTop.map((x) => x.driverCode));
+    const leaderboard = [
+      ...realTop,
+      ...FALLBACK_TOP_DRIVERS.filter((x) => !existingCodes.has(x.driverCode)).map((x) => ({
+        ...x,
+        deposits: Math.round((x.score / 100) * target),
+      })),
+    ].slice(0, 10);
+
+    res.json({
+      period,
+      date: addisNow.toISOString().slice(0, 10),
+      deposits,
+      target,
+      leaderboard,
+    });
+  }),
+);
+
+driverRouter.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.driver.findUnique({ where: { id: req.driverId! } });
+    if (!existing) {
+      throw new HttpError(404, 'Driver not found');
+    }
+    await prisma.driver.delete({ where: { id: req.driverId! } });
+    res.json({ ok: true });
+  }),
+);

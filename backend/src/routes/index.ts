@@ -1,0 +1,40 @@
+import { Router } from 'express';
+import { prisma } from '../lib/prisma';
+import { authRouter } from './auth.routes';
+import { driverRouter } from './driver.routes';
+import { routesRouter } from './routes.routes';
+import { tripsRouter } from './trips.routes';
+import { walletRouter } from './wallet.routes';
+
+export const apiRouter = Router();
+
+apiRouter.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'lekfel-driver-backend',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+apiRouter.get('/health/db', async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      ok: true,
+      database: 'tidb-mysql',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    res.status(503).json({
+      ok: false,
+      database: 'tidb-mysql',
+      error: error instanceof Error ? error.message : 'Database connection failed',
+    });
+  }
+});
+
+apiRouter.use('/auth', authRouter);
+apiRouter.use('/driver', driverRouter);
+apiRouter.use('/routes', routesRouter);
+apiRouter.use('/trips', tripsRouter);
+apiRouter.use('/wallet', walletRouter);

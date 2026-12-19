@@ -1,0 +1,57 @@
+const List<String> kCarModels = [
+  'Toyota 5L',
+  'Dolphin',
+  'Abadulla',
+  'Special Taxi 1',
+  'Meter Taxi',
+  'Bus',
+];
+
+String normalizePhone(String raw) {
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.startsWith('251')) return digits.substring(3);
+  if (digits.startsWith('0')) return digits.substring(1);
+  return digits;
+}
+
+bool isValidEthiopianPhone(String normalized) {
+  return RegExp(r'^[97]\d{8}$').hasMatch(normalized);
+}
+
+String formatEtb(num value) {
+  final rounded = (value * 100).round() / 100;
+  final isWhole = rounded == rounded.truncateToDouble();
+  final fixed = isWhole
+      ? rounded.toInt().toString()
+      : rounded.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  final parts = fixed.split('.');
+  final intPart = parts[0].replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+  return parts.length > 1 ? '$intPart.${parts[1]}' : intPart;
+}
+
+String formatAddisTimestamp(DateTime dt) {
+  final addis = dt.toUtc().add(const Duration(hours: 3));
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final d = addis.day;
+  final m = months[addis.month - 1];
+  final y = addis.year;
+  final hh = addis.hour.toString().padLeft(2, '0');
+  final mm = addis.minute.toString().padLeft(2, '0');
+  return '$d $m $y, $hh:$mm';
+}
