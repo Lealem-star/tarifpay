@@ -73,6 +73,8 @@ async function generateUniqueDriverCode(): Promise<string> {
   return String(Date.now()).slice(-6);
 }
 
+const exposeDevOtp = env.NODE_ENV !== 'production' || env.ALLOW_DEV_OTP === 'true';
+
 async function issueOtp(phone: string, purpose: OtpPurpose): Promise<string> {
   const code = String(Math.floor(100000 + Math.random() * 900000));
   const codeHash = await bcrypt.hash(code, 8);
@@ -231,7 +233,7 @@ authRouter.post(
       ok: true,
       message: 'Verification code sent.',
       phone: input.phone,
-      ...(env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
+      ...(exposeDevOtp ? { devOtp: otp } : {}),
     });
   }),
 );
@@ -255,7 +257,7 @@ authRouter.post(
     res.json({
       ok: true,
       message: 'Verification code resent.',
-      ...(env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
+      ...(exposeDevOtp ? { devOtp: otp } : {}),
     });
   }),
 );
@@ -308,7 +310,7 @@ authRouter.post(
         error: 'Phone number is not verified yet.',
         requiresVerification: true,
         phone: input.phone,
-        ...(env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
+        ...(exposeDevOtp ? { devOtp: otp } : {}),
       });
       return;
     }
@@ -336,7 +338,7 @@ authRouter.post(
     res.json({
       ok: true,
       message: 'Reset code sent to your phone.',
-      ...(env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
+      ...(exposeDevOtp ? { devOtp: otp } : {}),
     });
   }),
 );

@@ -9,6 +9,7 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('*'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   JWT_SECRET: z.string().min(8).default('dev-secret-change-before-production'),
+  ALLOW_DEV_OTP: z.string().optional().default('false'),
 });
 
 const parsed = envSchema.safeParse(process.env);
