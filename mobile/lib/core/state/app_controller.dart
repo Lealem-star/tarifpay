@@ -20,6 +20,7 @@ class AppController extends ChangeNotifier {
 
   static const _tokenKey = 'lekfel_jwt_token';
   static const _seenPermsKey = 'lekfel_seen_permissions';
+  static const _apiUrlKey = 'tarifpay_api_base_url';
 
   final ApiClient _api;
   final bool enablePersistence;
@@ -49,6 +50,7 @@ class AppController extends ChangeNotifier {
   bool get isInitializing => _initializing;
   bool get isBusy => _busy;
   bool get isAuthenticated => _driver != null;
+  String get apiBaseUrl => _api.baseUrl;
   AuthScreenStep get authStep => _authStep;
   int get tabIndex => _tabIndex;
   AppLanguage get language => _language;
@@ -113,6 +115,10 @@ class AppController extends ChangeNotifier {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedApiUrl = prefs.getString(_apiUrlKey);
+      if (savedApiUrl != null && savedApiUrl.isNotEmpty) {
+        _api.setBaseUrl(savedApiUrl);
+      }
       final seenPerms = prefs.getBool(_seenPermsKey) ?? false;
       final token = prefs.getString(_tokenKey);
 
@@ -137,6 +143,18 @@ class AppController extends ChangeNotifier {
       _initializing = false;
       notifyListeners();
     }
+  }
+
+  Future<void> setApiBaseUrl(String url) async {
+    final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (normalized.isEmpty) return;
+    _api.setBaseUrl(normalized);
+    if (enablePersistence) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_apiUrlKey, normalized);
+    }
+    notifyListeners();
+    showToast('Server URL updated', isSuccess: true);
   }
 
   Future<void> completePermissions() async {

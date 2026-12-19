@@ -21,8 +21,14 @@ class ApiClient {
         _baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
 
   final http.Client _client;
-  final String _baseUrl;
+  String _baseUrl;
   String? _token;
+
+  String get baseUrl => _baseUrl;
+
+  void setBaseUrl(String baseUrl) {
+    _baseUrl = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  }
 
   void setToken(String? token) {
     _token = token;

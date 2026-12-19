@@ -64,6 +64,38 @@ class _RootViewport extends StatelessWidget {
 
   final AppController controller;
 
+  Future<void> _openServerUrlDialog(BuildContext context) async {
+    final urlCtrl = TextEditingController(text: controller.apiBaseUrl);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('Backend Server URL'),
+        content: TextField(
+          controller: urlCtrl,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            hintText: 'https://tarifpay-backend.onrender.com/api/v1',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(controller.tr('Cancel')),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await controller.setApiBaseUrl(urlCtrl.text);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            style: FilledButton.styleFrom(minimumSize: const Size(100, 44)),
+            child: Text(controller.tr('Save')),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -136,6 +168,11 @@ class _RootViewport extends StatelessWidget {
                                 ),
                               ),
                             const Spacer(),
+                            IconButton(
+                              tooltip: 'Server URL',
+                              onPressed: () => _openServerUrlDialog(context),
+                              icon: const Icon(Icons.dns_outlined, size: 20),
+                            ),
                             LanguagePillButton(
                               label: controller.language == AppLanguage.en
                                   ? '🇬🇧 EN'
