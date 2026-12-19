@@ -75,7 +75,7 @@ class _RootViewport extends StatelessWidget {
           controller: urlCtrl,
           keyboardType: TextInputType.url,
           decoration: const InputDecoration(
-            hintText: 'https://tarifpay-backend.onrender.com/api/v1',
+            hintText: 'https://tarifpay.onrender.com/api/v1',
           ),
         ),
         actions: [

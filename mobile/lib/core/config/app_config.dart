@@ -6,7 +6,7 @@ class AppConfig {
 
   static const String appName = 'TarifPay';
   static const String productionApiUrl =
-      'https://tarifpay-backend.onrender.com/api/v1';
+      'https://tarifpay.onrender.com/api/v1';
 
   /// Override at build/run time with:
   /// `flutter run --dart-define=API_BASE_URL=https://your-service.onrender.com/api/v1`
