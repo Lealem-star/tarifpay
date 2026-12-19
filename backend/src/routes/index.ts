@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
+import { adminRouter } from './admin.routes';
 import { authRouter } from './auth.routes';
 import { driverRouter } from './driver.routes';
 import { routesRouter } from './routes.routes';
@@ -33,6 +34,7 @@ apiRouter.get('/health/db', async (_req, res) => {
   }
 });
 
+apiRouter.use('/admin', adminRouter);
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/driver', driverRouter);
 apiRouter.use('/routes', routesRouter);

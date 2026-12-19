@@ -10,6 +10,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   JWT_SECRET: z.string().min(8).default('dev-secret-change-before-production'),
   ALLOW_DEV_OTP: z.string().optional().default('false'),
+  ADMIN_EMAIL: z.string().email().default('admin@tarifpay.com'),
+  ADMIN_PASSWORD: z.string().min(6).default('admin123456'),
 });
 
 const parsed = envSchema.safeParse(process.env);

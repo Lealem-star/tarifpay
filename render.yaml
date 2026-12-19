@@ -14,6 +14,10 @@ services:
         value: "*"
       - key: ALLOW_DEV_OTP
         value: "true"
+      - key: ADMIN_EMAIL
+        value: "admin@tarifpay.com"
+      - key: ADMIN_PASSWORD
+        value: "admin123456"
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
