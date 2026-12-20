@@ -7,6 +7,10 @@ import { prisma } from '../lib/prisma';
 import { signDriverToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import {
+  isGeezSmsConfigured,
+  sendSingleSms,
+} from '../services/geezsms.service';
+import {
   normalizePhone,
   serializeDriver,
   serializeRoute,
@@ -89,7 +93,13 @@ async function issueOtp(phone: string, purpose: OtpPurpose): Promise<string> {
     },
   });
 
-  if (env.NODE_ENV !== 'production') {
+  if (isGeezSmsConfigured()) {
+    const msg =
+      purpose === OtpPurpose.PIN_RESET
+        ? `Your TarifPay PIN reset code is: ${code}. Valid for 10 minutes.`
+        : `Your TarifPay verification code is: ${code}. Valid for 10 minutes.`;
+    await sendSingleSms({ phone, msg });
+  } else if (env.NODE_ENV !== 'production') {
     console.log(`[OTP:${purpose}] +251${phone} -> ${code}`);
   }
   return code;

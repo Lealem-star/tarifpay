@@ -6,6 +6,12 @@ import { prisma } from '../lib/prisma';
 import { requireAdmin, signAdminToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import {
+  checkBalance,
+  sendBulkSms,
+  sendOtp,
+  sendSingleSms,
+} from '../services/geezsms.service';
+import {
   parseSeatsJson,
   serializeDriver,
   serializeRoute,
@@ -502,5 +508,66 @@ adminRouter.get(
         },
       })),
     });
+  }),
+);
+
+// Safe manual GeezSMS test routes (protected by requireAdmin)
+adminRouter.get(
+  '/sms/balance',
+  asyncHandler(async (_req, res) => {
+    const result = await checkBalance();
+    res.json(result);
+  }),
+);
+
+adminRouter.post(
+  '/sms/test-send',
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        phone: z.string().trim().min(9),
+        msg: z.string().trim().min(1).max(335),
+        callback: z.string().url().optional(),
+      })
+      .parse(req.body);
+    const result = await sendSingleSms(body);
+    res.json(result);
+  }),
+);
+
+adminRouter.post(
+  '/sms/test-otp',
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        phone: z.string().trim().min(9),
+      })
+      .parse(req.body);
+    const result = await sendOtp(body);
+    res.json(result);
+  }),
+);
+
+adminRouter.post(
+  '/sms/test-bulk',
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        contacts: z
+          .array(
+            z.object({
+              phone_number: z.string().trim().min(9),
+              fname: z.string().trim().optional(),
+              lname: z.string().trim().optional(),
+            }),
+          )
+          .min(1),
+        msg: z.string().trim().min(1),
+        notify_url: z.string().url(),
+        sender_id: z.string().trim().optional(),
+      })
+      .parse(req.body);
+    const result = await sendBulkSms(body);
+    res.json(result);
   }),
 );

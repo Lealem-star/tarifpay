@@ -12,6 +12,9 @@ const envSchema = z.object({
   ALLOW_DEV_OTP: z.string().optional().default('false'),
   ADMIN_EMAIL: z.string().email().default('admin@tarifpay.com'),
   ADMIN_PASSWORD: z.string().min(6).default('admin123456'),
+  GEEZSMS_TOKEN: z.string().trim().optional().default(''),
+  GEEZSMS_SHORTCODE_ID: z.string().trim().optional().default(''),
+  GEEZSMS_SENDER_ID: z.string().trim().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
