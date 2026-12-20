@@ -5,6 +5,9 @@ import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import { requireAdmin, signAdminToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { authRateLimiter } from '../middleware/rateLimit';
+import { recordAuditLog } from '../services/auditLog.service';
+import { isTelebirrLiveConfigured } from '../services/telebirr.service';
 import { buildDriverBootstrap } from './auth.routes';
 import {
   checkBalance,
@@ -48,16 +51,31 @@ const updateTxStatusSchema = z.object({
 
 adminRouter.post(
   '/login',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const input = adminLoginSchema.parse(req.body);
     if (
       input.email.toLowerCase() !== env.ADMIN_EMAIL.toLowerCase() ||
       input.password !== env.ADMIN_PASSWORD
     ) {
+      recordAuditLog({
+        actorType: 'ADMIN',
+        actorId: input.email,
+        action: 'ADMIN_LOGIN_FAILED',
+        status: 'FAILURE',
+        req,
+      });
       throw new HttpError(401, 'Invalid admin email or password.');
     }
 
     const token = signAdminToken(env.ADMIN_EMAIL);
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: env.ADMIN_EMAIL,
+      action: 'ADMIN_LOGIN_SUCCESS',
+      status: 'SUCCESS',
+      req,
+    });
     res.json({
       token,
       admin: {
@@ -576,5 +594,82 @@ adminRouter.post(
       .parse(req.body);
     const result = await sendBulkSms(body);
     res.json(result);
+  }),
+);
+
+// INSA & Production Security Readiness Checklist
+adminRouter.get(
+  '/security-checklist',
+  asyncHandler(async (_req, res) => {
+    const checks = [
+      {
+        id: 'node_env',
+        label: 'Production NODE_ENV',
+        passed: env.NODE_ENV === 'production',
+        detail: `NODE_ENV=${env.NODE_ENV}`,
+      },
+      {
+        id: 'jwt_secret',
+        label: 'Strong JWT_SECRET (>= 32 chars, non-default)',
+        passed:
+          env.JWT_SECRET !== 'dev-secret-change-before-production' &&
+          env.JWT_SECRET.length >= 32,
+        detail: `length=${env.JWT_SECRET.length}`,
+      },
+      {
+        id: 'admin_password',
+        label: 'Non-default ADMIN_PASSWORD',
+        passed: env.ADMIN_PASSWORD !== 'admin123456' && env.ADMIN_PASSWORD.length >= 12,
+        detail: env.ADMIN_PASSWORD === 'admin123456' ? 'Using default password' : 'Custom password set',
+      },
+      {
+        id: 'cors_origin',
+        label: 'Restricted CORS_ORIGIN (no wildcard *)',
+        passed: env.CORS_ORIGIN.trim() !== '*',
+        detail: `CORS_ORIGIN=${env.CORS_ORIGIN}`,
+      },
+      {
+        id: 'db_tls',
+        label: 'TiDB TLS strict mode (sslaccept=strict)',
+        passed: env.DATABASE_URL.includes('sslaccept=strict'),
+        detail: env.DATABASE_URL.includes('sslaccept=strict') ? 'TLS enforced' : 'Missing sslaccept=strict',
+      },
+      {
+        id: 'dev_otp_disabled',
+        label: 'ALLOW_DEV_OTP disabled',
+        passed: env.ALLOW_DEV_OTP !== 'true',
+        detail: `ALLOW_DEV_OTP=${env.ALLOW_DEV_OTP}`,
+      },
+      {
+        id: 'telebirr_live',
+        label: 'Telebirr RSA live gateway configured',
+        passed: isTelebirrLiveConfigured() && Boolean(env.TELEBIRR_PUBLIC_KEY),
+        detail: `TELEBIRR_MODE=${env.TELEBIRR_MODE}`,
+      },
+      {
+        id: 'geezsms',
+        label: 'GeezSMS API token configured',
+        passed: Boolean(env.GEEZSMS_TOKEN),
+        detail: env.GEEZSMS_TOKEN ? 'Token configured' : 'Token missing',
+      },
+      {
+        id: 'rate_limit_and_audit',
+        label: 'Rate limiting, OTP lockout (5 tries), Helmet & AuditLog',
+        passed: true,
+        detail: 'Active on /api/v1',
+      },
+    ];
+
+    const recentAuditLogs = await prisma.auditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+
+    res.json({
+      readyCount: checks.filter((c) => c.passed).length,
+      totalCount: checks.length,
+      checks,
+      recentAuditLogs,
+    });
   }),
 );

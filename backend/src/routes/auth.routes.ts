@@ -6,6 +6,8 @@ import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import { signDriverToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { authRateLimiter } from '../middleware/rateLimit';
+import { recordAuditLog } from '../services/auditLog.service';
 import {
   isGeezSmsConfigured,
   sendSingleSms,
@@ -134,9 +136,30 @@ async function verifyLatestOtp(phone: string, purpose: OtpPurpose, code: string)
     throw new HttpError(400, 'Verification code expired or not found.');
   }
 
+  if (record.attempts >= 5) {
+    await prisma.otpVerification.update({
+      where: { id: record.id },
+      data: { consumedAt: new Date() },
+    });
+    throw new HttpError(429, 'Too many invalid OTP attempts. Request a new code.');
+  }
+
   const valid = await bcrypt.compare(code, record.codeHash);
   if (!valid) {
-    throw new HttpError(400, 'Invalid verification code.');
+    const nextAttempts = record.attempts + 1;
+    await prisma.otpVerification.update({
+      where: { id: record.id },
+      data: {
+        attempts: nextAttempts,
+        ...(nextAttempts >= 5 ? { consumedAt: new Date() } : {}),
+      },
+    });
+    throw new HttpError(
+      400,
+      nextAttempts >= 5
+        ? 'Too many invalid OTP attempts. Request a new code.'
+        : 'Invalid verification code.',
+    );
   }
 
   await prisma.otpVerification.update({
@@ -215,6 +238,7 @@ export async function buildDriverBootstrap(driverId: string) {
 
 authRouter.post(
   '/signup',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const input = signupSchema.parse(req.body);
     const existing = await prisma.driver.findUnique({ where: { phone: input.phone } });
@@ -265,6 +289,7 @@ authRouter.post(
 
 authRouter.post(
   '/resend-otp',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -289,6 +314,7 @@ authRouter.post(
 
 authRouter.post(
   '/verify',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const input = verifySchema.parse(req.body);
     const driver = await prisma.driver.findUnique({ where: { phone: input.phone } });
@@ -316,16 +342,32 @@ authRouter.post(
 
 authRouter.post(
   '/login',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const input = loginSchema.parse(req.body);
     const driver = await prisma.driver.findUnique({ where: { phone: input.phone } });
 
     if (!driver) {
+      recordAuditLog({
+        actorType: 'DRIVER',
+        action: 'DRIVER_LOGIN_FAILED',
+        status: 'FAILURE',
+        req,
+        details: `Unknown phone +251${input.phone}`,
+      });
       throw new HttpError(401, 'Invalid phone number or PIN.');
     }
 
     const pinOk = await bcrypt.compare(input.pin, driver.pinHash);
     if (!pinOk) {
+      recordAuditLog({
+        actorType: 'DRIVER',
+        actorId: driver.id,
+        action: 'DRIVER_LOGIN_FAILED',
+        status: 'FAILURE',
+        req,
+        details: 'Invalid PIN',
+      });
       throw new HttpError(401, 'Invalid phone number or PIN.');
     }
 
@@ -343,6 +385,14 @@ authRouter.post(
     const token = signDriverToken(driver.id);
     const bootstrap = await buildDriverBootstrap(driver.id);
 
+    recordAuditLog({
+      actorType: 'DRIVER',
+      actorId: driver.id,
+      action: 'DRIVER_LOGIN_SUCCESS',
+      status: 'SUCCESS',
+      req,
+    });
+
     res.json({
       token,
       ...bootstrap,
@@ -352,6 +402,7 @@ authRouter.post(
 
 authRouter.post(
   '/forgot-pin',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const { phone } = forgotPinSchema.parse(req.body);
     const driver = await prisma.driver.findUnique({ where: { phone } });
@@ -370,6 +421,7 @@ authRouter.post(
 
 authRouter.post(
   '/reset-pin',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
     const input = resetPinSchema.parse(req.body);
     const driver = await prisma.driver.findUnique({ where: { phone: input.phone } });
@@ -383,6 +435,14 @@ authRouter.post(
     await prisma.driver.update({
       where: { id: driver.id },
       data: { pinHash },
+    });
+
+    recordAuditLog({
+      actorType: 'DRIVER',
+      actorId: driver.id,
+      action: 'DRIVER_PIN_RESET',
+      status: 'SUCCESS',
+      req,
     });
 
     res.json({ ok: true, message: 'PIN updated successfully.' });

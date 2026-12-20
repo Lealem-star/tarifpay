@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { optionalPassenger, signPassengerToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { recordAuditLog } from '../services/auditLog.service';
 import { settlePaymentOrder } from '../services/paymentSettlement.service';
 import {
   createTelebirrPreOrder,
@@ -182,6 +183,12 @@ telebirrRouter.post(
     if (isTelebirrLiveConfigured()) {
       const valid = verifyTelebirrSignature(body);
       if (!valid) {
+        recordAuditLog({
+          actorType: 'SYSTEM',
+          action: 'TELEBIRR_NOTIFY_INVALID_SIG',
+          status: 'FAILURE',
+          req,
+        });
         throw new HttpError(401, 'Invalid Telebirr webhook signature.');
       }
     }
@@ -201,6 +208,13 @@ telebirrRouter.post(
 
     if (tradeStatus.toLowerCase() === 'completed' || tradeStatus.toLowerCase() === 'pay_success') {
       await settlePaymentOrder(merchOrderId, telebirrTransId);
+      recordAuditLog({
+        actorType: 'SYSTEM',
+        action: 'TELEBIRR_NOTIFY_SETTLED',
+        status: 'SUCCESS',
+        req,
+        details: merchOrderId,
+      });
     } else {
       await prisma.paymentOrder.updateMany({
         where: { merchOrderId, status: 'PENDING' },

@@ -47,6 +47,7 @@ class AppController extends ChangeNotifier {
   static const _tokenKey = 'lekfel_jwt_token';
   static const _seenPermsKey = 'lekfel_seen_permissions';
   static const _apiUrlKey = 'tarifpay_api_base_url';
+  static const _volumeCheckedKey = 'tarifpay_volume_checked';
 
   final ApiClient _api;
   final VoiceAnnouncer _voice;
@@ -157,6 +158,10 @@ class AppController extends ChangeNotifier {
       if (savedApiUrl != null && savedApiUrl.isNotEmpty) {
         _api.setBaseUrl(savedApiUrl);
       }
+      final volumeChecked = prefs.getBool(_volumeCheckedKey) ?? false;
+      if (volumeChecked) {
+        _volumePercent = 85;
+      }
       final seenPerms = prefs.getBool(_seenPermsKey) ?? false;
       final token = prefs.getString(_tokenKey);
 
@@ -222,9 +227,13 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void turnUpVolume() {
+  Future<void> turnUpVolume() async {
     _volumePercent = 85;
     notifyListeners();
+    if (enablePersistence) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_volumeCheckedKey, true);
+    }
     showToast('Volume set to 85%', isSuccess: true);
   }
 

@@ -107,6 +107,7 @@ model OtpVerification {
   phone      String     @db.VarChar(15)
   codeHash   String     @db.VarChar(255)
   purpose    OtpPurpose
+  attempts   Int        @default(0)
   expiresAt  DateTime
   consumedAt DateTime?
   createdAt  DateTime   @default(now())
@@ -205,4 +206,19 @@ model Transaction {
   @@index([driverId, createdAt])
   @@index([tripId])
   @@index([passengerId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorType String   @db.VarChar(24)
+  actorId   String?  @db.VarChar(128)
+  action    String   @db.VarChar(64)
+  status    String   @db.VarChar(16)
+  ip        String?  @db.VarChar(64)
+  userAgent String?  @db.VarChar(255)
+  details   String?  @db.VarChar(500)
+  createdAt DateTime @default(now())
+
+  @@index([actorType, createdAt])
+  @@index([action, createdAt])
 }

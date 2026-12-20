@@ -197,7 +197,10 @@ class _DashboardTabState extends State<DashboardTab> {
                     child: const Text('Check again'),
                   ),
                   TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
+                    onPressed: () {
+                      c.turnUpVolume();
+                      Navigator.of(ctx).pop();
+                    },
                     child: const Text('Close'),
                   ),
                 ],

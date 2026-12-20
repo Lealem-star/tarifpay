@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -207,6 +208,61 @@ void main() {
 
       // Advance past toast & alert timers
       await tester.pump(const Duration(seconds: 16));
+    },
+  );
+
+  testWidgets(
+    'Volume warning persists once turned up and never shows again on next init',
+    (WidgetTester tester) async {
+      final prefsMock = <String, Object>{};
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/shared_preferences'),
+        (call) async {
+          if (call.method == 'getAll') return prefsMock;
+          if (call.method == 'setBool') {
+            final args = call.arguments as Map;
+            prefsMock[args['key'] as String] = args['value'] as bool;
+            return true;
+          }
+          if (call.method == 'setString') {
+            final args = call.arguments as Map;
+            prefsMock[args['key'] as String] = args['value'] as String;
+            return true;
+          }
+          if (call.method == 'remove') {
+            final args = call.arguments as Map;
+            prefsMock.remove(args['key']);
+            return true;
+          }
+          return null;
+        },
+      );
+
+      final c1 = AppController(
+        voiceAnnouncer: const NoopVoiceAnnouncer(),
+        enableRealtime: false,
+      );
+      await c1.init();
+      expect(c1.volumePercent, 13);
+      await c1.turnUpVolume();
+      expect(c1.volumePercent, 85);
+
+      final c2 = AppController(
+        voiceAnnouncer: const NoopVoiceAnnouncer(),
+        enableRealtime: false,
+      );
+      await c2.init();
+      expect(c2.volumePercent, 85);
+
+      await tester.pump(const Duration(seconds: 3));
+      c1.dispose();
+      c2.dispose();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/shared_preferences'),
+        null,
+      );
     },
   );
 
