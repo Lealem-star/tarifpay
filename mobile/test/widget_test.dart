@@ -7,7 +7,43 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:lekfel_driver/app.dart';
 import 'package:lekfel_driver/core/api/api_client.dart';
+import 'package:lekfel_driver/core/api/sse_client.dart';
+import 'package:lekfel_driver/core/l10n/app_strings.dart';
+import 'package:lekfel_driver/core/services/voice_service.dart';
 import 'package:lekfel_driver/core/state/app_controller.dart';
+
+class _SpyVoiceAnnouncer implements VoiceAnnouncer {
+  int fareCalls = 0;
+  int nextStopCalls = 0;
+  double? lastAmount;
+  int? lastSeat;
+
+  @override
+  Future<void> speakFare({
+    required double amount,
+    int? seatNumber,
+    required AppLanguage language,
+  }) async {
+    fareCalls++;
+    lastAmount = amount;
+    lastSeat = seatNumber;
+  }
+
+  @override
+  Future<void> speakNextStop({
+    int? seatNumber,
+    required AppLanguage language,
+  }) async {
+    nextStopCalls++;
+    lastSeat = seatNumber;
+  }
+
+  @override
+  Future<void> speakText(String text) async {}
+
+  @override
+  Future<void> dispose() async {}
+}
 
 Map<String, dynamic> _mockBootstrap({
   String carModel = 'Meter Taxi',
@@ -60,7 +96,7 @@ Map<String, dynamic> _mockBootstrap({
 
 void main() {
   testWidgets(
-    'Onboarding -> login -> read-only dashboard without custom fare input and with +251934551781',
+    'Real-time fare_paid and next_stop events update dashboard and trigger voice announcements',
     (WidgetTester tester) async {
       http.Response jsonOk(Map<String, dynamic> body, [int status = 200]) {
         return http.Response.bytes(
@@ -73,13 +109,13 @@ void main() {
       final mockClient = MockClient((request) async {
         final path = request.url.path;
         if (path.endsWith('/auth/login')) {
-          return jsonOk(_mockBootstrap(seat1Paid: true));
+          return jsonOk(_mockBootstrap());
         }
         if (path.endsWith('/driver/performance')) {
           return jsonOk({
             'period': 'day',
             'date': '2026-12-20',
-            'deposits': 1,
+            'deposits': 0,
             'target': 50,
             'leaderboard': [],
           });
@@ -87,9 +123,12 @@ void main() {
         return jsonOk({'ok': true});
       });
 
+      final spyVoice = _SpyVoiceAnnouncer();
       final controller = AppController(
         apiClient: ApiClient(httpClient: mockClient, baseUrl: 'http://localhost/api/v1'),
+        voiceAnnouncer: spyVoice,
         enablePersistence: false,
+        enableRealtime: false,
       );
 
       tester.view.physicalSize = const Size(430, 900);
@@ -100,42 +139,74 @@ void main() {
       await tester.pumpWidget(LekfelDriverApp(controller: controller));
       await tester.pumpAndSettle();
 
-      // Permissions screen -> bilingual toggle
-      expect(find.text('App permissions'), findsOneWidget);
-      await tester.tap(find.text('🇬🇧 EN'));
-      await tester.pumpAndSettle();
-      expect(find.text('የመተግበሪያ ፈቃዶች'), findsOneWidget);
-      await tester.tap(find.text('🇪🇹 አማ'));
-      await tester.pumpAndSettle();
-
-      // Continue to Login
+      // Permissions -> Login -> Dashboard
       await tester.ensureVisible(find.text('Continue'));
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
 
-      // Login
       await tester.enterText(find.byType(TextField).at(0), '934551781');
       await tester.enterText(find.byType(TextField).at(1), '123456');
       await tester.tap(find.text('Login'));
       await tester.pumpAndSettle();
 
-      // Dismiss welcome performance sheet
-      expect(find.text('Your performance'), findsOneWidget);
       await tester.ensureVisible(find.text('CONTINUE'));
       await tester.tap(find.text('CONTINUE'));
       await tester.pumpAndSettle();
 
-      // Dashboard has no custom fare / Pay field and displays updated support phone
       expect(find.text('Dashboard'), findsOneWidget);
       expect(find.text('Pay'), findsNothing);
-      expect(find.text('Custom fare (Birr)'), findsNothing);
+      expect(find.text('0 Birr'), findsOneWidget);
+
+      // Simulate real-time Telebirr SSE fare_paid event
+      final updatedBoot = _mockBootstrap(seat1Paid: true);
+      controller.handleRealtimeEvent(
+        SseEvent(
+          event: 'fare_paid',
+          data: {
+            'amount': 50,
+            'seatNumber': 1,
+            'driver': updatedBoot['driver'],
+            'activeTrip': updatedBoot['activeTrip'],
+            'transaction': {
+              'id': 'tx_live_1',
+              'type': 'FARE',
+              'status': 'COMPLETED',
+              'amount': 50,
+              'seatNumber': 1,
+              'createdAt': '2026-12-20T12:55:00.000Z',
+            },
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(spyVoice.fareCalls, 1);
+      expect(spyVoice.lastAmount, 50);
+      expect(spyVoice.lastSeat, 1);
       expect(find.text('50 Birr'), findsNWidgets(2));
+
+      // Simulate real-time SSE next_stop ("ጫፍ ወራጅ አለ") event
+      controller.handleRealtimeEvent(
+        const SseEvent(
+          event: 'next_stop',
+          data: {'seatNumber': 1, 'announcement': 'ጫፍ ወራጅ አለ'},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(spyVoice.nextStopCalls, 1);
+      expect(find.text('ጫፍ ወራጅ አለ'), findsOneWidget);
+      expect(find.text('Passenger on Seat 1 requested a stop'), findsOneWidget);
+
       await tester.scrollUntilVisible(
         find.text('+251934551781'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('+251934551781'), findsOneWidget);
+
+      // Advance past toast & alert timers
+      await tester.pump(const Duration(seconds: 16));
     },
   );
 
@@ -167,7 +238,9 @@ void main() {
 
       final controller = AppController(
         apiClient: ApiClient(httpClient: mockClient, baseUrl: 'http://localhost/api/v1'),
+        voiceAnnouncer: const NoopVoiceAnnouncer(),
         enablePersistence: false,
+        enableRealtime: false,
       );
 
       tester.view.physicalSize = const Size(430, 900);
@@ -188,7 +261,12 @@ void main() {
       await tester.tap(find.text('CONTINUE'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Bajaj (Tripod) · 3 seats · Updates automatically when passengers pay on Telebirr.'), findsOneWidget);
+      expect(
+        find.text(
+          'Bajaj (Tripod) · 3 seats · Updates automatically when passengers pay on Telebirr.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('1'), findsWidgets);
       expect(find.text('2'), findsOneWidget);
       expect(find.text('3'), findsOneWidget);

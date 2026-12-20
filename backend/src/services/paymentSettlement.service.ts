@@ -1,7 +1,9 @@
 import { prisma } from '../lib/prisma';
 import { HttpError } from '../middleware/error';
+import { emitDriverEvent } from './driverEvents.service';
 import {
   parseSeatsJson,
+  serializeDriver,
   serializeTransaction,
   serializeTrip,
 } from '../utils/driverSerializer';
@@ -10,7 +12,7 @@ export async function settlePaymentOrder(
   merchOrderId: string,
   telebirrTransId?: string,
 ) {
-  return prisma.$transaction(
+  const settled = await prisma.$transaction(
     async (tx) => {
       const order = await tx.paymentOrder.findUnique({
         where: { merchOrderId },
@@ -56,59 +58,64 @@ export async function settlePaymentOrder(
       const amount = Number(order.amount);
       const coinsEarned = 10;
 
-      const [, updatedTrip, transaction, updatedPassenger] = await Promise.all([
-        tx.paymentOrder.update({
-          where: { id: order.id },
-          data: {
-            status: 'PAID',
-            paidAt: new Date(),
-            ...(telebirrTransId ? { telebirrTransId } : {}),
-          },
-        }),
-        tx.trip.update({
-          where: { id: active.id },
-          data: {
-            seatsJson: JSON.stringify(seats),
-            totalPaid: { increment: amount },
-            ridersCount: { increment: 1 },
-          },
-        }),
-        tx.transaction.create({
-          data: {
-            driverId: order.driverId,
-            tripId: active.id,
-            passengerId: order.passengerId,
-            type: 'FARE',
-            status: 'COMPLETED',
-            amount,
-            seatNumber: order.seatNumber,
-            coinsEarned: order.passengerId ? coinsEarned : 0,
-            reference: telebirrTransId ?? order.merchOrderId,
-          },
-        }),
-        order.passengerId
-          ? tx.passenger.update({
-              where: { id: order.passengerId },
-              data: {
-                coinsBalance: { increment: coinsEarned },
-                lifetimeCoins: { increment: coinsEarned },
-                totalTrips: { increment: 1 },
-                totalSpent: { increment: amount },
-              },
-            })
-          : Promise.resolve(null),
-        tx.driver.update({
-          where: { id: order.driverId },
-          data: {
-            balance: { increment: amount },
-            totalIncome: { increment: amount },
-            totalPassengers: { increment: 1 },
-          },
-        }),
-      ]);
+      const [, updatedTrip, transaction, updatedPassenger, updatedDriver] =
+        await Promise.all([
+          tx.paymentOrder.update({
+            where: { id: order.id },
+            data: {
+              status: 'PAID',
+              paidAt: new Date(),
+              ...(telebirrTransId ? { telebirrTransId } : {}),
+            },
+          }),
+          tx.trip.update({
+            where: { id: active.id },
+            data: {
+              seatsJson: JSON.stringify(seats),
+              totalPaid: { increment: amount },
+              ridersCount: { increment: 1 },
+            },
+          }),
+          tx.transaction.create({
+            data: {
+              driverId: order.driverId,
+              tripId: active.id,
+              passengerId: order.passengerId,
+              type: 'FARE',
+              status: 'COMPLETED',
+              amount,
+              seatNumber: order.seatNumber,
+              coinsEarned: order.passengerId ? coinsEarned : 0,
+              reference: telebirrTransId ?? order.merchOrderId,
+            },
+          }),
+          order.passengerId
+            ? tx.passenger.update({
+                where: { id: order.passengerId },
+                data: {
+                  coinsBalance: { increment: coinsEarned },
+                  lifetimeCoins: { increment: coinsEarned },
+                  totalTrips: { increment: 1 },
+                  totalSpent: { increment: amount },
+                },
+              })
+            : Promise.resolve(null),
+          tx.driver.update({
+            where: { id: order.driverId },
+            data: {
+              balance: { increment: amount },
+              totalIncome: { increment: amount },
+              totalPassengers: { increment: 1 },
+            },
+          }),
+        ]);
 
       return {
         alreadyPaid: false,
+        driverId: order.driverId,
+        amount,
+        seatNumber: order.seatNumber,
+        driver: serializeDriver(updatedDriver),
         activeTrip: serializeTrip(updatedTrip),
         transaction: serializeTransaction(transaction),
         passenger: updatedPassenger
@@ -127,4 +134,16 @@ export async function settlePaymentOrder(
     },
     { maxWait: 15000, timeout: 20000 },
   );
+
+  if (!settled.alreadyPaid && 'driverId' in settled && settled.driverId) {
+    emitDriverEvent(settled.driverId, 'fare_paid', {
+      amount: settled.amount,
+      seatNumber: settled.seatNumber,
+      driver: settled.driver,
+      activeTrip: settled.activeTrip,
+      transaction: settled.transaction,
+    });
+  }
+
+  return settled;
 }

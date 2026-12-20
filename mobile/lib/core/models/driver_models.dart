@@ -135,6 +135,8 @@ class TripModel {
     required this.seats,
     required this.totalPaid,
     required this.ridersCount,
+    this.lastNextStopSeat,
+    this.lastNextStopAt,
   });
 
   final String id;
@@ -144,9 +146,12 @@ class TripModel {
   final List<bool> seats;
   final double totalPaid;
   final int ridersCount;
+  final int? lastNextStopSeat;
+  final DateTime? lastNextStopAt;
 
   factory TripModel.fromJson(Map<String, dynamic> json) {
     final rawSeats = json['seats'] as List<dynamic>? ?? const [];
+    final rawStopAt = json['lastNextStopAt'] as String?;
     return TripModel(
       id: json['id'] as String,
       routeId: json['routeId'] as String?,
@@ -155,6 +160,8 @@ class TripModel {
       seats: rawSeats.map((e) => e == true).toList(),
       totalPaid: (json['totalPaid'] as num?)?.toDouble() ?? 0,
       ridersCount: (json['ridersCount'] as num?)?.toInt() ?? 0,
+      lastNextStopSeat: (json['lastNextStopSeat'] as num?)?.toInt(),
+      lastNextStopAt: rawStopAt != null ? DateTime.tryParse(rawStopAt) : null,
     );
   }
 }

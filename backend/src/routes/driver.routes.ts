@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { LanguageCode, PaymentViewMode, ThemePreference } from '@prisma/client';
 import { Router } from 'express';
@@ -5,6 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { subscribeDriverEvents } from '../services/driverEvents.service';
 import {
   getSeatCountForCarModel,
   parseSeatsJson,
@@ -53,6 +55,35 @@ const FALLBACK_TOP_DRIVERS = [
   { initials: 'AK', driverCode: 'D-188095', score: 58 },
   { initials: 'EA', driverCode: 'D-612945', score: 58 },
 ];
+
+driverRouter.get('/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const subscriberId = crypto.randomUUID();
+  const driverId = req.driverId!;
+  const unsubscribe = subscribeDriverEvents(driverId, subscriberId, res);
+
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      unsubscribe();
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+    res.end();
+  });
+});
 
 driverRouter.get(
   '/me',

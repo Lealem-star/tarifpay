@@ -24,7 +24,7 @@ class _DashboardTabState extends State<DashboardTab> {
   @override
   void initState() {
     super.initState();
-    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted && widget.controller.isAuthenticated) {
         widget.controller.refreshSession();
       }
@@ -119,7 +119,59 @@ class _DashboardTabState extends State<DashboardTab> {
                         ),
                       ],
                     ),
-                    if (c.volumePercent < 75) ...[
+                    if (c.activeNextStopAlert != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE52D27),
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33E52D27),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.volume_up, color: Colors.white, size: 24),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.activeNextStopAlert!.message,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          c.activeNextStopAlert!.seatNumber != null
+                              ? 'Passenger on Seat ${c.activeNextStopAlert!.seatNumber} requested a stop'
+                              : 'Passenger requested next stop',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: c.dismissNextStopAlert,
+                    icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (c.volumePercent < 75) ...[
                       const SizedBox(height: 12),
                       FilledButton(
                         onPressed: () {
@@ -254,6 +306,58 @@ class _DashboardTabState extends State<DashboardTab> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 18),
         children: [
+          if (c.activeNextStopAlert != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE52D27),
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33E52D27),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.volume_up, color: Colors.white, size: 24),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.activeNextStopAlert!.message,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          c.activeNextStopAlert!.seatNumber != null
+                              ? 'Passenger on Seat ${c.activeNextStopAlert!.seatNumber} requested a stop'
+                              : 'Passenger requested next stop',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: c.dismissNextStopAlert,
+                    icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (c.volumePercent < 75) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -479,10 +583,26 @@ class _DashboardTabState extends State<DashboardTab> {
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            '$carModel · ${seats.length} seats · Updates automatically when passengers pay on Telebirr.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: muted, fontSize: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                margin: const EdgeInsets.only(right: 6),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: c.isRealtimeConnected ? AppColors.green : AppColors.yellow,
+                ),
+              ),
+              Flexible(
+                child: Text(
+                  '$carModel · ${seats.length} seats · ${c.isRealtimeConnected ? 'Live Telebirr sync' : 'Updates automatically when passengers pay on Telebirr.'}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted, fontSize: 12),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Row(

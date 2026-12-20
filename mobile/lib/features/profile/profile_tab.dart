@@ -412,13 +412,7 @@ class ProfileTab extends StatelessWidget {
                   onChanged: (v) =>
                       controller.updateSettings({'voiceEnabled': v}),
                   extra: OutlinedButton(
-                    onPressed: () {
-                      final fare = controller.activeRoute?.fare ?? 50;
-                      controller.showToast(
-                        'Test: ${formatEtb(fare)} Birr received',
-                        isSuccess: true,
-                      );
-                    },
+                    onPressed: controller.testVoiceAnnouncement,
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size(74, 32),
                       side: const BorderSide(color: AppColors.yellow, width: 1.5),

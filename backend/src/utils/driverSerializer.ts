@@ -89,6 +89,8 @@ export function serializeTrip(trip: Trip) {
     seats: parseSeatsJson(trip.seatsJson, trip.seatCount),
     totalPaid: Number(trip.totalPaid),
     ridersCount: trip.ridersCount,
+    lastNextStopSeat: trip.lastNextStopSeat,
+    lastNextStopAt: trip.lastNextStopAt ? trip.lastNextStopAt.toISOString() : null,
     startedAt: trip.startedAt.toISOString(),
     finishedAt: trip.finishedAt ? trip.finishedAt.toISOString() : null,
   };

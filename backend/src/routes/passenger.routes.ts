@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requirePassenger } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { emitDriverEvent } from '../services/driverEvents.service';
 import {
   getSeatCountForCarModel,
   parseSeatsJson,
+  serializeDriver,
   serializeRoute,
   serializeTransaction,
   serializeTrip,
@@ -137,7 +139,7 @@ passengerRouter.post(
           }
         }
 
-        const [updatedTrip, transaction] = await Promise.all([
+        const [updatedTrip, transaction, updatedDriver] = await Promise.all([
           tx.trip.update({
             where: { id: active.id },
             data: {
@@ -167,15 +169,27 @@ passengerRouter.post(
           }),
         ]);
 
-        return { updatedTrip, transaction };
+        return { updatedTrip, transaction, updatedDriver, fareAmount };
       },
       { maxWait: 15000, timeout: 20000 },
     );
 
+    const serializedTrip = serializeTrip(result.updatedTrip);
+    const serializedTx = serializeTransaction(result.transaction);
+    const serializedDriver = serializeDriver(result.updatedDriver);
+
+    emitDriverEvent(result.updatedDriver.id, 'fare_paid', {
+      amount: result.fareAmount,
+      seatNumber: input.seatNumber ?? null,
+      driver: serializedDriver,
+      activeTrip: serializedTrip,
+      transaction: serializedTx,
+    });
+
     res.status(201).json({
       ok: true,
-      activeTrip: serializeTrip(result.updatedTrip),
-      transaction: serializeTransaction(result.transaction),
+      activeTrip: serializedTrip,
+      transaction: serializedTx,
       coinsEarned: 10,
     });
   }),
@@ -203,12 +217,19 @@ passengerRouter.post(
       throw new HttpError(400, 'No active trip.');
     }
 
+    const now = new Date();
     await prisma.trip.update({
       where: { id: active.id },
       data: {
         lastNextStopSeat: input.seatNumber ?? null,
-        lastNextStopAt: new Date(),
+        lastNextStopAt: now,
       },
+    });
+
+    emitDriverEvent(driver.id, 'next_stop', {
+      announcement: 'ጫፍ ወራጅ አለ',
+      seatNumber: input.seatNumber ?? null,
+      timestamp: now.toISOString(),
     });
 
     res.json({

@@ -1,9 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart';
+import '../api/sse_client.dart';
 import '../l10n/app_strings.dart';
 import '../models/driver_models.dart';
+import '../services/voice_service.dart';
+import '../utils/formatters.dart';
 
 enum AuthScreenStep { permissions, login, signup, verify }
 
@@ -14,16 +20,38 @@ class ToastMessage {
   final bool isSuccess;
 }
 
+class NextStopAlert {
+  const NextStopAlert({
+    required this.message,
+    this.seatNumber,
+    required this.receivedAt,
+  });
+
+  final String message;
+  final int? seatNumber;
+  final DateTime receivedAt;
+}
+
 class AppController extends ChangeNotifier {
-  AppController({ApiClient? apiClient, this.enablePersistence = true})
-      : _api = apiClient ?? ApiClient();
+  AppController({
+    ApiClient? apiClient,
+    VoiceAnnouncer? voiceAnnouncer,
+    this.enablePersistence = true,
+    this.enableRealtime = true,
+  })  : _api = apiClient ?? ApiClient(),
+        _voice = voiceAnnouncer ??
+            (enableRealtime
+                ? FlutterTtsVoiceService()
+                : const NoopVoiceAnnouncer());
 
   static const _tokenKey = 'lekfel_jwt_token';
   static const _seenPermsKey = 'lekfel_seen_permissions';
   static const _apiUrlKey = 'tarifpay_api_base_url';
 
   final ApiClient _api;
+  final VoiceAnnouncer _voice;
   final bool enablePersistence;
+  final bool enableRealtime;
 
   bool _initializing = true;
   bool _busy = false;
@@ -47,9 +75,19 @@ class AppController extends ChangeNotifier {
   ToastMessage? _toast;
   int _toastCounter = 0;
 
+  String? _authToken;
+  DriverSseConnection? _sse;
+  bool _realtimeConnected = false;
+  NextStopAlert? _nextStopAlert;
+  Timer? _nextStopTimer;
+  final Set<String> _knownTxIds = {};
+  DateTime? _lastKnownNextStopAt;
+
   bool get isInitializing => _initializing;
   bool get isBusy => _busy;
   bool get isAuthenticated => _driver != null;
+  bool get isRealtimeConnected => _realtimeConnected;
+  NextStopAlert? get activeNextStopAlert => _nextStopAlert;
   String get apiBaseUrl => _api.baseUrl;
   AuthScreenStep get authStep => _authStep;
   int get tabIndex => _tabIndex;
@@ -123,14 +161,17 @@ class AppController extends ChangeNotifier {
       final token = prefs.getString(_tokenKey);
 
       if (token != null && token.isNotEmpty) {
+        _authToken = token;
         _api.setToken(token);
         try {
           final res = await _api.get('/driver/me');
           _applyBootstrap(res);
+          _connectRealtime();
           _initializing = false;
           notifyListeners();
           return;
         } catch (_) {
+          _authToken = null;
           await prefs.remove(_tokenKey);
           _api.setToken(null);
         }
@@ -371,10 +412,150 @@ class AppController extends ChangeNotifier {
     if (_driver == null) return;
     try {
       final res = await _api.get('/driver/me');
+      final prevTxIds = Set<String>.from(_knownTxIds);
+      final prevStopAt = _lastKnownNextStopAt;
+
       _applyBootstrap(res);
+
+      // Announce any newly arrived fare transactions not yet seen via SSE
+      final newFares = _transactions
+          .where((tx) => tx.type == 'FARE' && !prevTxIds.contains(tx.id))
+          .toList();
+      if (newFares.isNotEmpty) {
+        final latest = newFares.first;
+        unawaited(_triggerFareNotification(
+          amount: latest.amount,
+          seatNumber: latest.seatNumber,
+        ));
+      }
+
+      final nextStopAt = _activeTrip?.lastNextStopAt;
+      if (nextStopAt != null &&
+          (prevStopAt == null || nextStopAt.isAfter(prevStopAt))) {
+        unawaited(_triggerNextStopNotification(
+          seatNumber: _activeTrip?.lastNextStopSeat,
+          timestamp: nextStopAt,
+        ));
+      }
+
       notifyListeners();
     } catch (_) {
       // Keep current state if offline or transient network error
+    }
+  }
+
+  void dismissNextStopAlert() {
+    _nextStopTimer?.cancel();
+    _nextStopAlert = null;
+    notifyListeners();
+  }
+
+  Future<void> testVoiceAnnouncement() async {
+    final fare = activeRoute?.fare ?? 50;
+    showToast('Test: ${formatEtb(fare)} Birr received', isSuccess: true);
+    if (_driver?.vibrationEnabled ?? true) {
+      await HapticFeedback.heavyImpact();
+    }
+    await _voice.speakFare(
+      amount: fare,
+      language: _language,
+    );
+  }
+
+  void handleRealtimeEvent(SseEvent event) {
+    if (event.event == 'fare_paid') {
+      final data = event.data;
+      if (data['driver'] is Map<String, dynamic>) {
+        _driver = DriverModel.fromJson(data['driver'] as Map<String, dynamic>);
+      }
+      if (data['activeTrip'] is Map<String, dynamic>) {
+        _activeTrip =
+            TripModel.fromJson(data['activeTrip'] as Map<String, dynamic>);
+      }
+      TransactionModel? tx;
+      if (data['transaction'] is Map<String, dynamic>) {
+        tx = TransactionModel.fromJson(
+          data['transaction'] as Map<String, dynamic>,
+        );
+        if (!_knownTxIds.contains(tx.id)) {
+          _knownTxIds.add(tx.id);
+          _transactions = [tx, ..._transactions];
+        } else {
+          notifyListeners();
+          return;
+        }
+      }
+      final amount = (data['amount'] as num?)?.toDouble() ?? tx?.amount ?? 0;
+      final seatNumber =
+          (data['seatNumber'] as num?)?.toInt() ?? tx?.seatNumber;
+      notifyListeners();
+      unawaited(_triggerFareNotification(amount: amount, seatNumber: seatNumber));
+    } else if (event.event == 'next_stop') {
+      final seatNumber = (event.data['seatNumber'] as num?)?.toInt();
+      final tsStr = event.data['timestamp'] as String?;
+      final ts = (tsStr != null ? DateTime.tryParse(tsStr) : null) ??
+          DateTime.now();
+      unawaited(_triggerNextStopNotification(
+        seatNumber: seatNumber,
+        timestamp: ts,
+      ));
+    } else if (event.event == 'trip_updated') {
+      if (event.data['activeTrip'] is Map<String, dynamic>) {
+        _activeTrip = TripModel.fromJson(
+          event.data['activeTrip'] as Map<String, dynamic>,
+        );
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _triggerFareNotification({
+    required double amount,
+    int? seatNumber,
+  }) async {
+    final label = seatNumber != null
+        ? 'Seat $seatNumber paid: ${formatEtb(amount)} Birr'
+        : 'Payment received: ${formatEtb(amount)} Birr';
+    showToast(label, isSuccess: true);
+
+    if (_driver?.vibrationEnabled ?? true) {
+      unawaited(HapticFeedback.heavyImpact());
+    }
+    if (_driver?.voiceEnabled ?? true) {
+      await _voice.speakFare(
+        amount: amount,
+        seatNumber: seatNumber,
+        language: _language,
+      );
+    }
+  }
+
+  Future<void> _triggerNextStopNotification({
+    int? seatNumber,
+    required DateTime timestamp,
+  }) async {
+    _lastKnownNextStopAt = timestamp;
+    _nextStopAlert = NextStopAlert(
+      message: 'ጫፍ ወራጅ አለ',
+      seatNumber: seatNumber,
+      receivedAt: timestamp,
+    );
+    notifyListeners();
+
+    _nextStopTimer?.cancel();
+    _nextStopTimer = Timer(const Duration(seconds: 15), () {
+      _nextStopAlert = null;
+      notifyListeners();
+    });
+
+    if (_driver?.vibrationEnabled ?? true) {
+      unawaited(HapticFeedback.heavyImpact());
+    }
+    if (_driver?.nextStopEnabled ?? true) {
+      await _voice.speakNextStop(
+        seatNumber: seatNumber,
+        language: _language,
+      );
     }
   }
 
@@ -509,13 +690,12 @@ class AppController extends ChangeNotifier {
     required String plateNumber,
   }) async {
     return _runBusy(() async {
-      final res = await _api.patch('/driver/profile', body: {
+      await _api.patch('/driver/profile', body: {
         'fullName': fullName,
         'carModel': carModel,
         'plateNumber': plateNumber,
       });
-      _driver = DriverModel.fromJson(res['driver'] as Map<String, dynamic>);
-      notifyListeners();
+      await refreshSession();
       showToast('Profile updated', isSuccess: true);
       return true;
     });
@@ -549,11 +729,17 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    _disconnectRealtime();
+    _authToken = null;
     _api.setToken(null);
     _driver = null;
     _routes = const [];
     _activeTrip = null;
     _transactions = const [];
+    _knownTxIds.clear();
+    _lastKnownNextStopAt = null;
+    _nextStopTimer?.cancel();
+    _nextStopAlert = null;
     _tabIndex = 0;
     _authStep = AuthScreenStep.login;
     if (enablePersistence) {
@@ -584,6 +770,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _persistTokenAndBootstrap(Map<String, dynamic> res) async {
     final token = res['token'] as String;
+    _authToken = token;
     _api.setToken(token);
     if (enablePersistence) {
       final prefs = await SharedPreferences.getInstance();
@@ -591,6 +778,37 @@ class AppController extends ChangeNotifier {
     }
     _applyBootstrap(res);
     _tabIndex = 0;
+    _connectRealtime();
+  }
+
+  void _connectRealtime() {
+    if (!enableRealtime || _authToken == null || _authToken!.isEmpty) return;
+    _disconnectRealtime();
+    _sse = DriverSseConnection(
+      baseUrl: _api.baseUrl,
+      token: _authToken!,
+      onEvent: handleRealtimeEvent,
+      onConnectionChanged: (connected) {
+        if (_realtimeConnected != connected) {
+          _realtimeConnected = connected;
+          notifyListeners();
+        }
+      },
+    )..start();
+  }
+
+  void _disconnectRealtime() {
+    _sse?.close();
+    _sse = null;
+    _realtimeConnected = false;
+  }
+
+  @override
+  void dispose() {
+    _disconnectRealtime();
+    _nextStopTimer?.cancel();
+    unawaited(_voice.dispose());
+    super.dispose();
   }
 
   void _applyBootstrap(Map<String, dynamic> res) {
@@ -608,6 +826,12 @@ class AppController extends ChangeNotifier {
     _transactions = txJson
         .map((e) => TransactionModel.fromJson(e as Map<String, dynamic>))
         .toList();
+    _knownTxIds
+      ..clear()
+      ..addAll(_transactions.map((tx) => tx.id));
+    if (_activeTrip?.lastNextStopAt != null && _lastKnownNextStopAt == null) {
+      _lastKnownNextStopAt = _activeTrip!.lastNextStopAt;
+    }
 
     _language = driver.language == 'AM' ? AppLanguage.am : AppLanguage.en;
     _themeMode = switch (driver.theme) {
