@@ -5,6 +5,25 @@ export function normalizePhone(raw: string): string {
   return digits;
 }
 
+export function getSeatCountForCarModel(carModel: string): number {
+  const normalized = carModel.trim().toLowerCase();
+  if (normalized.includes('bajaj') || normalized.includes('tripod')) return 3;
+  if (normalized.includes('meter taxi') || normalized.includes('special taxi')) return 5;
+  if (normalized.includes('bus')) return 20;
+  if (
+    normalized.includes('toyota 5l') ||
+    normalized.includes('dolphin') ||
+    normalized.includes('abadulla')
+  ) {
+    return 12;
+  }
+  return 5;
+}
+
+export function createEmptySeatsJson(seatCount: number): string {
+  return JSON.stringify(Array.from({ length: seatCount }, () => false));
+}
+
 export function parseSeatsJson(raw: string, seatCount = 5): boolean[] {
   try {
     const parsed = JSON.parse(raw);

@@ -85,7 +85,7 @@ export function TripsPage() {
               <tr>
                 <th className="px-5 py-3.5">Driver</th>
                 <th className="px-5 py-3.5">Route</th>
-                <th className="px-5 py-3.5">Seats (1–5)</th>
+                <th className="px-5 py-3.5">Seats</th>
                 <th className="px-5 py-3.5">Collected</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5">Started</th>

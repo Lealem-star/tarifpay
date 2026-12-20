@@ -11,6 +11,8 @@ import {
   sendSingleSms,
 } from '../services/geezsms.service';
 import {
+  createEmptySeatsJson,
+  getSeatCountForCarModel,
   normalizePhone,
   serializeDriver,
   serializeRoute,
@@ -185,13 +187,14 @@ export async function buildDriverBootstrap(driverId: string) {
   });
 
   if (!activeTrip && driver.totalTrips === 0) {
+    const seatCount = getSeatCountForCarModel(driver.carModel);
     activeTrip = await prisma.trip.create({
       data: {
         driverId,
         routeId: driver.activeRouteId,
         status: 'ACTIVE',
-        seatCount: 5,
-        seatsJson: JSON.stringify([false, false, false, false, false]),
+        seatCount,
+        seatsJson: createEmptySeatsJson(seatCount),
       },
     });
   }

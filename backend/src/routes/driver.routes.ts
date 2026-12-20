@@ -5,7 +5,11 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
-import { serializeDriver } from '../utils/driverSerializer';
+import {
+  getSeatCountForCarModel,
+  parseSeatsJson,
+  serializeDriver,
+} from '../utils/driverSerializer';
 import { buildDriverBootstrap } from './auth.routes';
 
 export const driverRouter = Router();
@@ -66,6 +70,24 @@ driverRouter.patch(
       where: { id: req.driverId! },
       data: input,
     });
+
+    // Resize active trip seat map if vehicle type changed
+    const newSeatCount = getSeatCountForCarModel(updated.carModel);
+    const activeTrip = await prisma.trip.findFirst({
+      where: { driverId: updated.id, status: 'ACTIVE' },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (activeTrip && activeTrip.seatCount !== newSeatCount) {
+      const resizedSeats = parseSeatsJson(activeTrip.seatsJson, newSeatCount);
+      await prisma.trip.update({
+        where: { id: activeTrip.id },
+        data: {
+          seatCount: newSeatCount,
+          seatsJson: JSON.stringify(resizedSeats),
+        },
+      });
+    }
+
     res.json({ driver: serializeDriver(updated) });
   }),
 );

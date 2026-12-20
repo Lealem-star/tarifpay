@@ -1,4 +1,5 @@
 const List<String> kCarModels = [
+  'Bajaj (Tripod)',
   'Toyota 5L',
   'Dolphin',
   'Abadulla',
@@ -6,6 +7,21 @@ const List<String> kCarModels = [
   'Meter Taxi',
   'Bus',
 ];
+
+int seatCountForCarModel(String carModel) {
+  final normalized = carModel.trim().toLowerCase();
+  if (normalized.contains('bajaj') || normalized.contains('tripod')) return 3;
+  if (normalized.contains('meter taxi') || normalized.contains('special taxi')) {
+    return 5;
+  }
+  if (normalized.contains('bus')) return 20;
+  if (normalized.contains('toyota 5l') ||
+      normalized.contains('dolphin') ||
+      normalized.contains('abadulla')) {
+    return 12;
+  }
+  return 5;
+}
 
 String normalizePhone(String raw) {
   final digits = raw.replaceAll(RegExp(r'\D'), '');

@@ -4,6 +4,8 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import {
+  createEmptySeatsJson,
+  getSeatCountForCarModel,
   parseSeatsJson,
   serializeDriver,
   serializeTransaction,
@@ -16,7 +18,7 @@ tripsRouter.use(requireAuth);
 
 const paySchema = z
   .object({
-    seatNumber: z.coerce.number().int().min(1).max(5).optional(),
+    seatNumber: z.coerce.number().int().min(1).max(40).optional(),
     amount: z.coerce.number().positive('Enter an amount above 0.').optional(),
   })
   .refine((v) => v.seatNumber !== undefined || v.amount !== undefined, {
@@ -41,13 +43,14 @@ tripsRouter.post(
       return;
     }
 
+    const seatCount = getSeatCountForCarModel(driver.carModel);
     const created = await prisma.trip.create({
       data: {
         driverId: driver.id,
         routeId: driver.activeRouteId,
         status: 'ACTIVE',
-        seatCount: 5,
-        seatsJson: JSON.stringify([false, false, false, false, false]),
+        seatCount,
+        seatsJson: createEmptySeatsJson(seatCount),
       },
     });
 
@@ -139,6 +142,12 @@ tripsRouter.post(
         const seats = parseSeatsJson(active.seatsJson, active.seatCount);
 
         if (input.seatNumber !== undefined) {
+          if (input.seatNumber > active.seatCount) {
+            throw new HttpError(
+              400,
+              `Seat ${input.seatNumber} is out of range for this vehicle (${active.seatCount} seats).`,
+            );
+          }
           const idx = input.seatNumber - 1;
           if (seats[idx]) {
             throw new HttpError(409, `Seat ${input.seatNumber} is already paid.`);

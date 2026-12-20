@@ -367,6 +367,17 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  Future<void> refreshSession() async {
+    if (_driver == null) return;
+    try {
+      final res = await _api.get('/driver/me');
+      _applyBootstrap(res);
+      notifyListeners();
+    } catch (_) {
+      // Keep current state if offline or transient network error
+    }
+  }
+
   Future<void> startTrip() async {
     await _runBusy(() async {
       final res = await _api.post('/trips/start');
