@@ -268,8 +268,9 @@ export async function checkBalance(
   configOverride?: Partial<GeezSmsConfig>,
 ): Promise<GeezSmsResponse> {
   const cfg = resolveConfig(configOverride);
+  const query = new URLSearchParams({ token: cfg.token });
 
-  const res = await cfg.fetchImpl!(`${cfg.baseUrl}/balance`, {
+  const res = await cfg.fetchImpl!(`${cfg.baseUrl}/balance?${query.toString()}`, {
     method: 'GET',
     headers: {
       'X-GeezSMS-Key': cfg.token,
