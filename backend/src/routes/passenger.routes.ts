@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { requirePassenger } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import {
   getSeatCountForCarModel,
@@ -196,16 +197,120 @@ passengerRouter.post(
 
     const active = await prisma.trip.findFirst({
       where: { driverId: driver.id, status: 'ACTIVE' },
+      orderBy: { startedAt: 'desc' },
     });
     if (!active) {
       throw new HttpError(400, 'No active trip.');
     }
+
+    await prisma.trip.update({
+      where: { id: active.id },
+      data: {
+        lastNextStopSeat: input.seatNumber ?? null,
+        lastNextStopAt: new Date(),
+      },
+    });
 
     res.json({
       ok: true,
       announcement: 'ጫፍ ወራጅ አለ',
       voiceEnabled: driver.nextStopEnabled,
       seatNumber: input.seatNumber ?? null,
+    });
+  }),
+);
+
+/**
+ * Authenticated passenger profile, travel history, and TarifPay coin activity.
+ */
+passengerRouter.get(
+  '/me',
+  requirePassenger,
+  asyncHandler(async (req, res) => {
+    const passenger = await prisma.passenger.findUnique({
+      where: { id: req.passengerId! },
+      include: {
+        transactions: {
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+          include: {
+            driver: {
+              select: {
+                fullName: true,
+                driverCode: true,
+                carModel: true,
+                plateNumber: true,
+              },
+            },
+            trip: {
+              select: {
+                route: {
+                  select: { fromName: true, toName: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!passenger) {
+      throw new HttpError(404, 'Passenger not found.');
+    }
+
+    const totalSpent = Number(passenger.totalSpent);
+    const avgCost =
+      passenger.totalTrips > 0 ? totalSpent / passenger.totalTrips : 0;
+
+    res.json({
+      passenger: {
+        id: passenger.id,
+        fullName: passenger.fullName,
+        phone: passenger.phone,
+        coinsBalance: passenger.coinsBalance,
+        lifetimeCoins: passenger.lifetimeCoins,
+        totalTrips: passenger.totalTrips,
+        totalSpent,
+        avgCost,
+      },
+      travels: passenger.transactions.map((tx) => ({
+        id: tx.id,
+        amount: Number(tx.amount),
+        seatNumber: tx.seatNumber,
+        coinsEarned: tx.coinsEarned,
+        createdAt: tx.createdAt.toISOString(),
+        driver: tx.driver,
+        route: tx.trip?.route ?? null,
+      })),
+    });
+  }),
+);
+
+passengerRouter.patch(
+  '/me',
+  requirePassenger,
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        fullName: z.string().trim().min(2).max(120),
+      })
+      .parse(req.body);
+
+    const updated = await prisma.passenger.update({
+      where: { id: req.passengerId! },
+      data: { fullName: body.fullName },
+    });
+
+    res.json({
+      passenger: {
+        id: updated.id,
+        fullName: updated.fullName,
+        phone: updated.phone,
+        coinsBalance: updated.coinsBalance,
+        lifetimeCoins: updated.lifetimeCoins,
+        totalTrips: updated.totalTrips,
+        totalSpent: Number(updated.totalSpent),
+      },
     });
   }),
 );

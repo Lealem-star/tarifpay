@@ -1,0 +1,130 @@
+import { prisma } from '../lib/prisma';
+import { HttpError } from '../middleware/error';
+import {
+  parseSeatsJson,
+  serializeTransaction,
+  serializeTrip,
+} from '../utils/driverSerializer';
+
+export async function settlePaymentOrder(
+  merchOrderId: string,
+  telebirrTransId?: string,
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const order = await tx.paymentOrder.findUnique({
+        where: { merchOrderId },
+      });
+
+      if (!order) {
+        throw new HttpError(404, 'Payment order not found.');
+      }
+
+      if (order.status === 'PAID') {
+        const [trip, passenger] = await Promise.all([
+          tx.trip.findUnique({ where: { id: order.tripId } }),
+          order.passengerId
+            ? tx.passenger.findUnique({ where: { id: order.passengerId } })
+            : Promise.resolve(null),
+        ]);
+        return {
+          alreadyPaid: true,
+          activeTrip: trip ? serializeTrip(trip) : null,
+          transaction: null,
+          passenger,
+          coinsEarned: 0,
+        };
+      }
+
+      const active = await tx.trip.findUnique({ where: { id: order.tripId } });
+      if (!active) {
+        throw new HttpError(404, 'Trip not found for payment order.');
+      }
+
+      const seats = parseSeatsJson(active.seatsJson, active.seatCount);
+      if (order.seatNumber !== null) {
+        const idx = order.seatNumber - 1;
+        if (idx < 0 || idx >= active.seatCount) {
+          throw new HttpError(400, 'Invalid seat number on payment order.');
+        }
+        if (seats[idx]) {
+          throw new HttpError(409, `Seat ${order.seatNumber} was already paid.`);
+        }
+        seats[idx] = true;
+      }
+
+      const amount = Number(order.amount);
+      const coinsEarned = 10;
+
+      const [, updatedTrip, transaction, updatedPassenger] = await Promise.all([
+        tx.paymentOrder.update({
+          where: { id: order.id },
+          data: {
+            status: 'PAID',
+            paidAt: new Date(),
+            ...(telebirrTransId ? { telebirrTransId } : {}),
+          },
+        }),
+        tx.trip.update({
+          where: { id: active.id },
+          data: {
+            seatsJson: JSON.stringify(seats),
+            totalPaid: { increment: amount },
+            ridersCount: { increment: 1 },
+          },
+        }),
+        tx.transaction.create({
+          data: {
+            driverId: order.driverId,
+            tripId: active.id,
+            passengerId: order.passengerId,
+            type: 'FARE',
+            status: 'COMPLETED',
+            amount,
+            seatNumber: order.seatNumber,
+            coinsEarned: order.passengerId ? coinsEarned : 0,
+            reference: telebirrTransId ?? order.merchOrderId,
+          },
+        }),
+        order.passengerId
+          ? tx.passenger.update({
+              where: { id: order.passengerId },
+              data: {
+                coinsBalance: { increment: coinsEarned },
+                lifetimeCoins: { increment: coinsEarned },
+                totalTrips: { increment: 1 },
+                totalSpent: { increment: amount },
+              },
+            })
+          : Promise.resolve(null),
+        tx.driver.update({
+          where: { id: order.driverId },
+          data: {
+            balance: { increment: amount },
+            totalIncome: { increment: amount },
+            totalPassengers: { increment: 1 },
+          },
+        }),
+      ]);
+
+      return {
+        alreadyPaid: false,
+        activeTrip: serializeTrip(updatedTrip),
+        transaction: serializeTransaction(transaction),
+        passenger: updatedPassenger
+          ? {
+              id: updatedPassenger.id,
+              fullName: updatedPassenger.fullName,
+              phone: updatedPassenger.phone,
+              coinsBalance: updatedPassenger.coinsBalance,
+              lifetimeCoins: updatedPassenger.lifetimeCoins,
+              totalTrips: updatedPassenger.totalTrips,
+              totalSpent: Number(updatedPassenger.totalSpent),
+            }
+          : null,
+        coinsEarned: order.passengerId ? coinsEarned : 0,
+      };
+    },
+    { maxWait: 15000, timeout: 20000 },
+  );
+}

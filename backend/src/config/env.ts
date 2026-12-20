@@ -15,6 +15,21 @@ const envSchema = z.object({
   GEEZSMS_TOKEN: z.string().trim().optional().default(''),
   GEEZSMS_SHORTCODE_ID: z.string().trim().optional().default(''),
   GEEZSMS_SENDER_ID: z.string().trim().optional().default(''),
+  TELEBIRR_MODE: z.enum(['sandbox_mock', 'live']).default('sandbox_mock'),
+  TELEBIRR_BASE_URL: z
+    .string()
+    .trim()
+    .default('https://developerportal.ethiotelebirr.et:38443/apiaccess/payment/gateway'),
+  TELEBIRR_FABRIC_APP_ID: z.string().trim().optional().default(''),
+  TELEBIRR_APP_SECRET: z.string().trim().optional().default(''),
+  TELEBIRR_MERCHANT_APP_ID: z.string().trim().optional().default(''),
+  TELEBIRR_MERCHANT_CODE: z.string().trim().optional().default(''),
+  TELEBIRR_PRIVATE_KEY: z.string().trim().optional().default(''),
+  TELEBIRR_PUBLIC_KEY: z.string().trim().optional().default(''),
+  TELEBIRR_NOTIFY_URL: z
+    .string()
+    .trim()
+    .default('https://tarifpay.onrender.com/api/v1/telebirr/notify'),
 });
 
 const parsed = envSchema.safeParse(process.env);

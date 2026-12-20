@@ -26,3 +26,7 @@ services:
         sync: false
       - key: GEEZSMS_SHORTCODE_ID
         sync: false
+      - key: TELEBIRR_MODE
+        value: "sandbox_mock"
+      - key: TELEBIRR_NOTIFY_URL
+        value: "https://tarifpay.onrender.com/api/v1/telebirr/notify"
