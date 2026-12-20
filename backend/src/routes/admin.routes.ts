@@ -5,6 +5,7 @@ import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import { requireAdmin, signAdminToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { buildDriverBootstrap } from './auth.routes';
 import {
   checkBalance,
   sendBulkSms,
@@ -255,6 +256,12 @@ adminRouter.patch(
       where: { id },
       data: input,
     });
+
+    if (input.isVerified === true && !existing.isVerified) {
+      const boot = await buildDriverBootstrap(id);
+      res.json({ driver: boot.driver });
+      return;
+    }
 
     res.json({ driver: serializeDriver(updated) });
   }),

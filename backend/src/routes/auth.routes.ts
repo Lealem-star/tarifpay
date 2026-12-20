@@ -100,7 +100,17 @@ async function issueOtp(phone: string, purpose: OtpPurpose): Promise<string> {
       purpose === OtpPurpose.PIN_RESET
         ? `Your TarifPay PIN reset code is: ${code}. It expires in 5 minutes.`
         : `Your TarifPay verification code is: ${code}. It expires in 5 minutes.`;
-    await sendSingleSms({ phone, msg });
+    try {
+      await sendSingleSms({ phone, msg });
+    } catch (err) {
+      if (env.ALLOW_DEV_OTP !== 'true') {
+        throw err;
+      }
+      console.warn(
+        `[OTP:${purpose}] GeezSMS failed, falling back to devOtp for +251${phone}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
   } else if (env.NODE_ENV !== 'production') {
     console.log(`[OTP:${purpose}] +251${phone} -> ${code}`);
   }
