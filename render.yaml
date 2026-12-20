@@ -13,7 +13,7 @@ services:
       - key: CORS_ORIGIN
         value: "*"
       - key: ALLOW_DEV_OTP
-        value: "true"
+        value: "false"
       - key: ADMIN_EMAIL
         value: "admin@tarifpay.com"
       - key: ADMIN_PASSWORD

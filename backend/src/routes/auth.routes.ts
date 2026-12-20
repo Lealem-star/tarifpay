@@ -77,12 +77,14 @@ async function generateUniqueDriverCode(): Promise<string> {
   return String(Date.now()).slice(-6);
 }
 
-const exposeDevOtp = env.NODE_ENV !== 'production' || env.ALLOW_DEV_OTP === 'true';
+const exposeDevOtp =
+  env.ALLOW_DEV_OTP === 'true' ||
+  (env.NODE_ENV !== 'production' && !isGeezSmsConfigured());
 
 async function issueOtp(phone: string, purpose: OtpPurpose): Promise<string> {
   const code = String(Math.floor(100000 + Math.random() * 900000));
   const codeHash = await bcrypt.hash(code, 8);
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
   await prisma.otpVerification.create({
     data: {
@@ -96,8 +98,8 @@ async function issueOtp(phone: string, purpose: OtpPurpose): Promise<string> {
   if (isGeezSmsConfigured()) {
     const msg =
       purpose === OtpPurpose.PIN_RESET
-        ? `Your TarifPay PIN reset code is: ${code}. Valid for 10 minutes.`
-        : `Your TarifPay verification code is: ${code}. Valid for 10 minutes.`;
+        ? `Your TarifPay PIN reset code is: ${code}. It expires in 5 minutes.`
+        : `Your TarifPay verification code is: ${code}. It expires in 5 minutes.`;
     await sendSingleSms({ phone, msg });
   } else if (env.NODE_ENV !== 'production') {
     console.log(`[OTP:${purpose}] +251${phone} -> ${code}`);
