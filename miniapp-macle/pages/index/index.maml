@@ -1,0 +1,265 @@
+<view class="page-wrap">
+  <!-- Top Subheader -->
+  <view class="topbar">
+    <view class="topbar-left" bindtap="handleBackOrLeave">
+      <text class="topbar-title">{{joined ? '◀ ' + labels.joinTaxi : labels.joinTaxi}}</text>
+    </view>
+    <view class="topbar-actions">
+      <view class="coin-pill" bindtap="goCoins">
+        <text class="coin-star">★</text>
+        <text class="coin-num">{{coinsBalance}}</text>
+      </view>
+      <view class="lang-pill" bindtap="toggleLang">
+        <text>{{lang === 'en' ? 'EN' : 'አማ'}}</text>
+      </view>
+      <view class="menu-pill" bindtap="openMenu">
+        <text>☰</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Toast Banner -->
+  <view ma:if="{{toastText}}" class="toast {{toastOk ? 'toast-ok' : 'toast-err'}}">
+    <text>{{toastText}}</text>
+  </view>
+
+  <!-- Join a Taxi Screen -->
+  <view ma:if="{{!joined}}" class="container">
+    <view class="card join-card">
+      <view class="brand-row">
+        <image src="/images/tarifpay_logo.png" class="brand-logo" mode="aspectFit"></image>
+        <view class="brand-text">
+          <text class="brand-title">Ride with TarifPay</text>
+          <text class="brand-sub">Enter the driver ID on the sticker or scan QR</text>
+        </view>
+      </view>
+
+      <view class="input-box">
+        <input
+          class="driver-input"
+          type="text"
+          value="{{driverCodeInput}}"
+          placeholder="Driver ID (e.g. 380058)"
+          bindinput="onDriverCodeInput"
+        />
+      </view>
+
+      <view class="btn-yellow" bindtap="handleJoinTap">
+        <text>{{loading ? 'Connecting...' : 'Join Taxi'}}</text>
+      </view>
+
+      <view class="btn-outline scan-btn" bindtap="handleScanQr">
+        <text>Scan Telebirr QR Sticker</text>
+      </view>
+    </view>
+
+    <view class="card server-card" bindtap="switchServer">
+      <text class="server-label">API: {{apiDisplay}}</text>
+      <text class="server-switch">Switch</text>
+    </view>
+  </view>
+
+  <!-- Active Driver Dashboard & Seat Map -->
+  <view ma:else class="container">
+    <view class="card driver-card">
+      <view class="driver-top">
+        <view>
+          <text class="driver-label">{{labels.profile}}</text>
+          <text class="driver-name">{{driver.fullName}} ({{driver.carModel}})</text>
+        </view>
+        <text class="leave-link" bindtap="handleLeaveTrip">[→ {{labels.leaveTrip}}</text>
+      </view>
+      <view class="driver-meta">
+        <text>{{labels.driverId}} {{driver.driverCode}} · {{driver.plateNumber}}</text>
+      </view>
+    </view>
+
+    <!-- Bajaj / Tripod (3 Seats) -->
+    <view ma:if="{{vehicleType === 'bajaj'}}" class="bajaj-wrap">
+      <view class="bajaj-front-wheel"></view>
+      <view class="bajaj-shell">
+        <view class="bajaj-cabin">
+          <view class="handlebar"></view>
+          <view class="driver-seat driver-seat-sm"></view>
+          <view class="bajaj-row">
+            <view
+              ma:for="{{seatItems}}"
+              ma:key="num"
+              class="seat-box seat-compact {{item.paid ? 'seat-paid' : ''}} {{selectedSeat === item.num ? 'seat-selected' : ''}}"
+              data-seat="{{item.num}}"
+              data-paid="{{item.paid}}"
+              bindtap="onSelectSeat"
+            >
+              <text ma:if="{{selectedSeat === item.num}}" class="seat-check">✓</text>
+              <view class="seat-icon {{item.paid ? 'chair-paid' : (selectedSeat === item.num ? 'chair-selected' : 'chair-free')}}">
+                <view class="seat-head"></view>
+                <view class="seat-body"></view>
+              </view>
+              <text class="seat-badge seat-badge-sm">{{item.num}}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- Meter Taxi / Special Taxi (5 Seats) -->
+    <view ma:elif="{{vehicleType === 'taxi'}}" class="taxi-wrap">
+      <view class="mirror-left"></view>
+      <view class="mirror-right"></view>
+      <view class="taxi-shell">
+        <view class="taxi-cabin">
+          <view class="taxi-grid">
+            <view class="driver-cell">
+              <view class="driver-seat"></view>
+            </view>
+            <view
+              ma:for="{{seatItems}}"
+              ma:key="num"
+              class="seat-box {{item.paid ? 'seat-paid' : ''}} {{selectedSeat === item.num ? 'seat-selected' : ''}}"
+              data-seat="{{item.num}}"
+              data-paid="{{item.paid}}"
+              bindtap="onSelectSeat"
+            >
+              <text ma:if="{{selectedSeat === item.num}}" class="seat-check">✓</text>
+              <view class="seat-icon {{item.paid ? 'chair-paid' : (selectedSeat === item.num ? 'chair-selected' : 'chair-free')}}">
+                <view class="seat-head"></view>
+                <view class="seat-body"></view>
+              </view>
+              <text class="seat-badge">{{item.num}}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- Minibus / Bus (12 or 20 Seats) -->
+    <view ma:else class="coach-shell">
+      <view class="coach-cabin">
+        <view class="coach-front">
+          <view class="driver-seat driver-seat-sm"></view>
+          <text class="coach-cap">{{seatItems.length}} seats</text>
+        </view>
+        <view class="{{vehicleType === 'bus' ? 'bus-grid' : 'minibus-grid'}}">
+          <view
+            ma:for="{{seatItems}}"
+            ma:key="num"
+            class="seat-box seat-compact {{item.paid ? 'seat-paid' : ''}} {{selectedSeat === item.num ? 'seat-selected' : ''}}"
+            data-seat="{{item.num}}"
+            data-paid="{{item.paid}}"
+            bindtap="onSelectSeat"
+          >
+            <text ma:if="{{selectedSeat === item.num}}" class="seat-check">✓</text>
+            <view class="seat-icon {{item.paid ? 'chair-paid' : (selectedSeat === item.num ? 'chair-selected' : 'chair-free')}}">
+              <view class="seat-head"></view>
+              <view class="seat-body"></view>
+            </view>
+            <text class="seat-badge seat-badge-sm">{{item.num}}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- Next Stop Button -->
+    <view class="next-stop-btn" bindtap="handleNextStop">
+      <view class="next-stop-icon">
+        <text>🔊</text>
+      </view>
+      <view class="next-stop-text">
+        <text class="next-stop-title">ጫፍ ወራጅ አለ</text>
+        <text class="next-stop-sub">{{labels.nextStopSub}}</text>
+      </view>
+    </view>
+
+    <!-- Pay Hint & Pay CTA -->
+    <view class="pay-area">
+      <view class="pay-hint">
+        <text>{{labels.tapToPay}}</text>
+      </view>
+      <view class="btn-green pay-btn" bindtap="openPaySheet">
+        <text>{{labels.payFare}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Payment Bottom Sheet Modal -->
+  <view ma:if="{{showPaySheet}}" class="sheet-overlay">
+    <view class="sheet-backdrop" bindtap="closePaySheet"></view>
+    <view class="sheet-panel">
+      <view class="sheet-header">
+        <view>
+          <text class="sheet-driver">{{driver.fullName}}</text>
+          <view class="sheet-code-pill">
+            <text>{{spacedCode}}</text>
+          </view>
+          <text ma:if="{{selectedSeat}}" class="sheet-seat">{{labels.seat}}: {{selectedSeat}}</text>
+        </view>
+        <text class="sheet-close" bindtap="closePaySheet">✕</text>
+      </view>
+
+      <view class="sheet-body">
+        <view ma:if="{{!sandboxOrder}}">
+          <view ma:if="{{stops.length > 0}}" class="stops-wrap">
+            <text class="field-label">MID-ROUTE STOP (OPTIONAL)</text>
+            <view class="stops-row">
+              <view
+                class="stop-chip {{selectedStopId === '' ? 'stop-chip-on' : ''}}"
+                data-id=""
+                bindtap="onSelectStop"
+              >
+                <text>Full route ({{fareFormatted}} ETB)</text>
+              </view>
+              <view
+                ma:for="{{stops}}"
+                ma:key="id"
+                class="stop-chip {{selectedStopId === item.id ? 'stop-chip-on' : ''}}"
+                data-id="{{item.id}}"
+                bindtap="onSelectStop"
+              >
+                <text>{{item.name}} ({{item.fare}} ETB)</text>
+              </view>
+            </view>
+          </view>
+
+          <text class="field-label">{{labels.amount}}</text>
+          <view class="amount-box">
+            <text class="amount-etb">ETB</text>
+            <input
+              ma:if="{{isBasicMode && selectedStopId === ''}}"
+              class="amount-input"
+              type="digit"
+              value="{{customAmount}}"
+              bindinput="onAmountInput"
+            />
+            <text ma:else class="amount-val">{{displayAmount}}</text>
+          </view>
+
+          <view class="btn-green" bindtap="handleStartPay">
+            <text>{{paying ? 'Processing...' : labels.payAction}}</text>
+          </view>
+        </view>
+
+        <view ma:else>
+          <view class="sandbox-box">
+            <text class="sandbox-title">Telebirr Sandbox Simulator</text>
+            <text class="sandbox-sub">Order {{sandboxOrder.merchOrderId}} · {{sandboxOrder.amount}} ETB</text>
+          </view>
+          <text class="field-label">ENTER TELEBIRR PIN (4-6 DIGITS)</text>
+          <view class="input-box">
+            <input
+              class="driver-input"
+              password="true"
+              type="number"
+              maxlength="6"
+              value="{{sandboxPin}}"
+              placeholder="••••••"
+              bindinput="onPinInput"
+            />
+          </view>
+          <view class="btn-green" bindtap="handleSandboxConfirm">
+            <text>{{paying ? 'Confirming...' : 'Confirm ' + sandboxOrder.amount + ' ETB'}}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

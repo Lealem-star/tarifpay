@@ -1,0 +1,9 @@
+{
+  "desc": "TarifPay Macle Mini App sitemap",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "*"
+    }
+  ]
+}

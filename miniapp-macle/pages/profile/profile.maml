@@ -1,0 +1,70 @@
+<view class="container">
+  <view class="card profile-card">
+    <view class="profile-row">
+      <view class="avatar">
+        <text>👤</text>
+      </view>
+      <view class="profile-info">
+        <text class="profile-name">{{passenger.fullName || 'Lealem'}}</text>
+        <view class="edit-pill" bindtap="toggleEdit">
+          <text>Edit Profile ▾</text>
+        </view>
+      </view>
+    </view>
+
+    <view ma:if="{{editing}}" class="edit-box">
+      <input class="edit-input" value="{{nameInput}}" bindinput="onNameInput" />
+      <view class="save-btn" bindtap="saveName">
+        <text>Save</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="coin-banner" bindtap="goCoins">
+    <view class="coin-banner-left">
+      <view class="coin-circle"><text>★</text></view>
+      <view>
+        <text class="coin-banner-tag">TARIFPAY COIN</text>
+        <text class="coin-banner-val">{{passenger.coinsBalance || 0}} TarifPay coin</text>
+        <text class="coin-banner-sub">+10 TarifPay coin every payment</text>
+      </view>
+    </view>
+    <text class="coin-arrow">→</text>
+  </view>
+
+  <text class="section-title">Travel Summary</text>
+  <view class="summary-grid">
+    <view class="card summary-item">
+      <text class="summary-label">Total Trips</text>
+      <text class="summary-val">{{passenger.totalTrips || 0}}</text>
+    </view>
+    <view class="card summary-item">
+      <text class="summary-label">Total Spent</text>
+      <text class="summary-val">{{totalSpentFmt}} ETB</text>
+    </view>
+    <view class="card summary-item">
+      <text class="summary-label">Avg. Cost</text>
+      <text class="summary-val">{{avgCostFmt}} Birr</text>
+    </view>
+  </view>
+
+  <view class="card">
+    <text class="section-title-sm">Recent Travels</text>
+    <view ma:if="{{travels.length === 0}}" class="empty-txt">
+      <text>No travel history yet.</text>
+    </view>
+    <view ma:else>
+      <view ma:for="{{travels}}" ma:key="id" class="tx-row">
+        <view>
+          <text class="tx-name">{{item.driver.fullName}}</text>
+          <text class="tx-sub">{{item.routeLabel}}</text>
+        </view>
+        <text class="tx-amt">{{item.amountFmt}} ETB</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="history-btn" bindtap="goHistory">
+    <text>View Full History</text>
+  </view>
+</view>

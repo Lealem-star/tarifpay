@@ -1,0 +1,18 @@
+{
+  "description": "TarifPay Telebirr Mini App Project Config",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true
+  },
+  "compileType": "miniprogram",
+  "libVersion": "1.9.98",
+  "appid": "tarifpay_miniapp_dev",
+  "projectname": "tarifpay-miniapp",
+  "miniprogramRoot": "./"
+}
