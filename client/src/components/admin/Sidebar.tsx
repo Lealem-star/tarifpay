@@ -8,6 +8,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { LOGO_SRC } from '../../lib/api';
 
 export type AdminPage = 'overview' | 'drivers' | 'trips' | 'transactions' | 'routes';
 
@@ -54,7 +55,7 @@ export function Sidebar({
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
             <img
-              src="./tarifpay_logo.png"
+              src={LOGO_SRC}
               alt="TarifPay"
               className="h-10 w-auto object-contain"
             />

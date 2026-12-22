@@ -1,6 +1,6 @@
 import { ArrowLeft, CheckCircle2, Languages } from 'lucide-react';
 import { FormEvent, useState } from 'react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, LOGO_SRC } from '../lib/api';
 import type { Lang } from '../types';
 
 interface DeleteAccountPageProps {
@@ -88,7 +88,7 @@ export function DeleteAccountPage({
             className="flex items-center gap-2.5 text-left"
           >
             <img
-              src="./tarifpay_logo.png"
+              src={LOGO_SRC}
               alt="TarifPay"
               className="h-9 w-auto rounded-lg bg-white p-1 shadow-2xs object-contain"
             />

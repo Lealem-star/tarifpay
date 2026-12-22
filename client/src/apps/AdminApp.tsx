@@ -4,6 +4,7 @@ import { AdminPage, Sidebar } from '../components/admin/Sidebar';
 import {
   adminApiRequest,
   getAdminToken,
+  LOGO_SRC,
   setAdminToken,
 } from '../lib/api';
 import { DriversPage } from '../pages/admin/DriversPage';
@@ -45,7 +46,7 @@ export function AdminApp({ onGoHome }: AdminAppProps) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50">
         <img
-          src="./tarifpay_logo.png"
+          src={LOGO_SRC}
           alt="TarifPay"
           className="h-16 w-auto object-contain"
         />
@@ -76,7 +77,7 @@ export function AdminApp({ onGoHome }: AdminAppProps) {
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
           <div className="flex items-center gap-2.5">
             <img
-              src="./tarifpay_logo.png"
+              src={LOGO_SRC}
               alt="TarifPay"
               className="h-8 w-auto object-contain"
             />

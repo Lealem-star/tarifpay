@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
-import { tr } from '../lib/api';
+import { LOGO_SRC, tr } from '../lib/api';
 import type { Lang } from '../types';
 
 interface LandingPageProps {
@@ -66,7 +66,7 @@ export function LandingPage({
             className="flex items-center gap-2.5 text-left"
           >
             <img
-              src="./tarifpay_logo.png"
+              src={LOGO_SRC}
               alt="TarifPay"
               className="h-10 w-auto object-contain"
             />
@@ -601,7 +601,7 @@ export function LandingPage({
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 px-4 py-8 text-sm text-slate-500 sm:flex-row sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
             <img
-              src="./tarifpay_logo.png"
+              src={LOGO_SRC}
               alt="TarifPay"
               className="h-9 w-auto rounded-lg bg-white p-1 shadow-2xs object-contain"
             />

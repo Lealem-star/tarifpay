@@ -1,7 +1,7 @@
 import { QrCode, Search } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { QrScannerModal } from '../../components/passenger/QrScannerModal';
-import { tr } from '../../lib/api';
+import { LOGO_SRC, tr } from '../../lib/api';
 import { scanDriverQr } from '../../lib/telebirrBridge';
 import type { Lang } from '../../types';
 
@@ -42,7 +42,7 @@ export function JoinTaxiPage({
       <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex items-center gap-3">
           <img
-            src="./tarifpay_logo.png"
+            src={LOGO_SRC}
             alt="TarifPay"
             className="h-12 w-auto object-contain"
           />

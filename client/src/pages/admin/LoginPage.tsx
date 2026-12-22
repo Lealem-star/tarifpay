@@ -1,6 +1,6 @@
 import { ArrowLeft, Lock, Mail } from 'lucide-react';
 import { FormEvent, useState } from 'react';
-import { adminApiRequest, setAdminToken } from '../../lib/api';
+import { adminApiRequest, LOGO_SRC, setAdminToken } from '../../lib/api';
 import type { AdminUser } from '../../types';
 
 interface LoginPageProps {
@@ -49,7 +49,7 @@ export function LoginPage({ onLogin, onGoHome }: LoginPageProps) {
       <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 shadow-xl">
         <div className="flex flex-col items-center text-center">
           <img
-            src="./tarifpay_logo.png"
+            src={LOGO_SRC}
             alt="TarifPay"
             className="h-20 w-auto object-contain"
           />

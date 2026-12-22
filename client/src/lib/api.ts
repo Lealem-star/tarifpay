@@ -8,6 +8,8 @@ const DEFAULT_TIMEOUT_MS = 15000;
 
 const DEFAULT_API_URL = 'https://tarifpay.onrender.com/api/v1';
 
+export const LOGO_SRC = `${import.meta.env.BASE_URL}tarifpay_logo.png`;
+
 const memoryStorage = new Map<string, string>();
 
 /**
