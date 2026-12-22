@@ -34,7 +34,7 @@ const sandboxConfirmSchema = z.object({
 });
 
 function cleanDriverCode(raw: string): string {
-  return raw.trim().replace(/^LK-/i, '').replace(/\s+/g, '');
+  return raw.trim().replace(/^(?:TP|LK)-/i, '').replace(/\s+/g, '');
 }
 
 /**

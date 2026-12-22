@@ -30,6 +30,20 @@ const envSchema = z.object({
     .string()
     .trim()
     .default('https://tarifpay.onrender.com/api/v1/telebirr/notify'),
+  ADDISPAY_MODE: z.enum(['sandbox_mock', 'live']).default('sandbox_mock'),
+  ADDISPAY_BASE_URL: z
+    .string()
+    .trim()
+    .default('https://uat.api.addispay.et'),
+  ADDISPAY_API_KEY: z.string().trim().optional().default(''),
+  ADDISPAY_NOTIFY_URL: z
+    .string()
+    .trim()
+    .default('https://tarifpay.onrender.com/api/v1/addispay/notify'),
+  ADDISPAY_REDIRECT_URL: z
+    .string()
+    .trim()
+    .default('https://tarifpay.onrender.com'),
 });
 
 const parsed = envSchema.safeParse(process.env);

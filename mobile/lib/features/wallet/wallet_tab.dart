@@ -126,9 +126,9 @@ class WalletTab extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Lekfel account',
-                    style: TextStyle(
+                  Text(
+                    t('TarifPay account'),
+                    style: const TextStyle(
                       color: Color(0xFF2B1500),
                       fontSize: 20,
                       fontWeight: FontWeight.w700,

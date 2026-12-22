@@ -1,11 +1,20 @@
+import { OtpPurpose } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { requirePassenger } from '../middleware/auth';
+import { requirePassenger, signPassengerToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { authRateLimiter } from '../middleware/rateLimit';
+import { recordAuditLog } from '../services/auditLog.service';
 import { emitDriverEvent } from '../services/driverEvents.service';
 import {
+  exposeDevOtp,
+  issueOtp,
+  verifyLatestOtp,
+} from '../services/otp.service';
+import {
   getSeatCountForCarModel,
+  normalizePhone,
   parseSeatsJson,
   serializeDriver,
   serializeRoute,
@@ -15,8 +24,35 @@ import {
 
 export const passengerRouter = Router();
 
+const passengerPhoneSchema = z
+  .string()
+  .transform(normalizePhone)
+  .refine((v) => /^[97]\d{8}$/.test(v), {
+    message: 'Enter a valid phone number: 9 digits starting with 9 or 7.',
+  });
+
+const sendPassengerOtpSchema = z.object({
+  fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
+  phone: passengerPhoneSchema,
+});
+
+const verifyPassengerOtpSchema = z.object({
+  fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
+  phone: passengerPhoneSchema,
+  code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.'),
+});
+
+const deleteAccountRequestSchema = z.object({
+  phone: passengerPhoneSchema,
+  reason: z.string().trim().max(500).optional(),
+});
+
+function passengerOtpStorageKey(phone: string): string {
+  return `p:${phone}`;
+}
+
 function cleanDriverCode(raw: string): string {
-  return raw.trim().replace(/^LK-/i, '').replace(/\s+/g, '');
+  return raw.trim().replace(/^(?:TP|LK)-/i, '').replace(/\s+/g, '');
 }
 
 const passengerPaySchema = z.object({
@@ -31,6 +67,138 @@ const nextStopSchema = z.object({
   driverCode: z.string().trim().min(4),
   seatNumber: z.coerce.number().int().min(1).max(40).optional(),
 });
+
+/**
+ * Sends a 6-digit OTP to a passenger's Ethiopian mobile number (Web / QR scan login).
+ */
+passengerRouter.post(
+  '/auth/send-otp',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    const input = sendPassengerOtpSchema.parse(req.body);
+    const otp = await issueOtp(
+      input.phone,
+      OtpPurpose.SIGNUP,
+      passengerOtpStorageKey(input.phone),
+    );
+
+    res.json({
+      ok: true,
+      message: 'Verification code sent.',
+      phone: input.phone,
+      ...(exposeDevOtp ? { devOtp: otp } : {}),
+    });
+  }),
+);
+
+/**
+ * Verifies the passenger's 6-digit OTP and returns a passenger JWT session.
+ */
+passengerRouter.post(
+  '/auth/verify-otp',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    const input = verifyPassengerOtpSchema.parse(req.body);
+    await verifyLatestOtp(
+      passengerOtpStorageKey(input.phone),
+      OtpPurpose.SIGNUP,
+      input.code,
+    );
+
+    const webOpenId = `web_${input.phone}`;
+    const existing = await prisma.passenger.findFirst({
+      where: {
+        OR: [{ telebirrOpenId: webOpenId }, { phone: input.phone }],
+      },
+    });
+
+    const passenger = existing
+      ? await prisma.passenger.update({
+          where: { id: existing.id },
+          data: {
+            fullName: input.fullName,
+            phone: input.phone,
+          },
+        })
+      : await prisma.passenger.create({
+          data: {
+            telebirrOpenId: webOpenId,
+            fullName: input.fullName,
+            phone: input.phone,
+          },
+        });
+
+    const token = signPassengerToken(passenger.id);
+
+    recordAuditLog({
+      actorType: 'PASSENGER',
+      actorId: passenger.id,
+      action: 'PASSENGER_OTP_LOGIN',
+      status: 'SUCCESS',
+      req,
+    });
+
+    res.json({
+      token,
+      passenger: {
+        id: passenger.id,
+        fullName: passenger.fullName,
+        phone: passenger.phone,
+        coinsBalance: passenger.coinsBalance,
+        lifetimeCoins: passenger.lifetimeCoins,
+        totalTrips: passenger.totalTrips,
+        totalSpent: Number(passenger.totalSpent),
+      },
+    });
+  }),
+);
+
+/**
+ * Public account deletion & data erasure request by registered phone number.
+ */
+passengerRouter.post(
+  '/delete-account-request',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    const input = deleteAccountRequestSchema.parse(req.body);
+    const [driver, passenger] = await Promise.all([
+      prisma.driver.findUnique({
+        where: { phone: input.phone },
+        select: { id: true },
+      }),
+      prisma.passenger.findFirst({
+        where: {
+          OR: [{ phone: input.phone }, { telebirrOpenId: `web_${input.phone}` }],
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    const roles: string[] = [];
+    if (driver) roles.push('DRIVER');
+    if (passenger) roles.push('PASSENGER');
+    const roleLabel = roles.length > 0 ? roles.join('+') : 'UNMATCHED';
+    const reasonText = input.reason ? ` | reason=${input.reason}` : '';
+
+    await recordAuditLog({
+      actorType: driver && !passenger ? 'DRIVER' : 'PASSENGER',
+      actorId: driver?.id ?? passenger?.id ?? `+251${input.phone}`,
+      action: 'ACCOUNT_DELETION_REQUEST',
+      status: 'SUCCESS',
+      req,
+      details: `phone=+251${input.phone} | roles=${roleLabel}${reasonText}`.slice(
+        0,
+        495,
+      ),
+    });
+
+    res.json({
+      ok: true,
+      message:
+        'Your account deletion request has been recorded. Profiles are deleted or anonymized within 30 business days.',
+    });
+  }),
+);
 
 /**
  * Lookup driver, active route, and live seat occupancy for the Telebirr Mini App.

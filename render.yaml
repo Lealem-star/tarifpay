@@ -30,3 +30,11 @@ services:
         value: "sandbox_mock"
       - key: TELEBIRR_NOTIFY_URL
         value: "https://tarifpay.onrender.com/api/v1/telebirr/notify"
+      - key: ADDISPAY_MODE
+        value: "sandbox_mock"
+      - key: ADDISPAY_BASE_URL
+        value: "https://uat.api.addispay.et"
+      - key: ADDISPAY_API_KEY
+        sync: false
+      - key: ADDISPAY_NOTIFY_URL
+        value: "https://tarifpay.onrender.com/api/v1/addispay/notify"

@@ -1,0 +1,9 @@
+{
+  "description": "TarifPay (Telebirr H5 + Web)",
+  "compileType": "miniprogram",
+  "appid": "tarifpay_h5_miniapp",
+  "projectname": "tarifpay-client",
+  "setting": {
+    "es5": true
+  }
+}

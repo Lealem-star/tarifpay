@@ -1,7 +1,7 @@
 {
-  "name": "lekfel-driver-backend",
+  "name": "tarifpay-backend",
   "version": "1.0.0",
-  "description": "Node.js + Express + Prisma (MySQL / TiDB) backend for the Lekfel Driver app",
+  "description": "Node.js + Express + Prisma (MySQL / TiDB) backend for TarifPay",
   "main": "dist/server.js",
   "engines": {
     "node": ">=20.0.0"

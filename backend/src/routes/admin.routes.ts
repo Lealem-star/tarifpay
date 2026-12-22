@@ -7,6 +7,7 @@ import { requireAdmin, signAdminToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
 import { recordAuditLog } from '../services/auditLog.service';
+import { isAddisPayLiveConfigured } from '../services/addispay.service';
 import { isTelebirrLiveConfigured } from '../services/telebirr.service';
 import { buildDriverBootstrap } from './auth.routes';
 import {
@@ -641,10 +642,12 @@ adminRouter.get(
         detail: `ALLOW_DEV_OTP=${env.ALLOW_DEV_OTP}`,
       },
       {
-        id: 'telebirr_live',
-        label: 'Telebirr RSA live gateway configured',
-        passed: isTelebirrLiveConfigured() && Boolean(env.TELEBIRR_PUBLIC_KEY),
-        detail: `TELEBIRR_MODE=${env.TELEBIRR_MODE}`,
+        id: 'gateway_live',
+        label: 'Payment gateway live configured (AddisPay / Telebirr)',
+        passed:
+          isAddisPayLiveConfigured() ||
+          (isTelebirrLiveConfigured() && Boolean(env.TELEBIRR_PUBLIC_KEY)),
+        detail: `ADDISPAY_MODE=${env.ADDISPAY_MODE}, TELEBIRR_MODE=${env.TELEBIRR_MODE}`,
       },
       {
         id: 'geezsms',

@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AdminApp } from './apps/AdminApp';
+import { PassengerApp } from './apps/PassengerApp';
+import { navigateHash, parseHashRoute, type ParsedRoute } from './lib/router';
+import { isRunningInsideSuperApp } from './lib/telebirrBridge';
+import { DeleteAccountPage } from './pages/DeleteAccountPage';
+import { LandingPage } from './pages/LandingPage';
+import { LegalDocumentsPage, type LegalTab } from './pages/LegalDocumentsPage';
+import { PassengerLoginPage } from './pages/PassengerLoginPage';
+import type { Lang, PassengerProfile } from './types';
+
+function resolveInitialRoute(): ParsedRoute {
+  const parsed = parseHashRoute();
+
+  // If running inside SuperApp container, jump straight to Mini App
+  if (isRunningInsideSuperApp() && parsed.route === 'home') {
+    return { ...parsed, route: 'app' };
+  }
+
+  // When a passenger scans a driver QR code (e.g. ?driver=380058), go directly
+  // to the passenger seat selection screen — phone is filled during AddisPay checkout.
+  if (parsed.driverCode && parsed.route !== 'admin') {
+    return {
+      ...parsed,
+      route: 'app',
+    };
+  }
+
+  return parsed;
+}
+
+export function App() {
+  const [lang, setLang] = useState<Lang>('en');
+  const [routeState, setRouteState] = useState<ParsedRoute>(resolveInitialRoute);
+  const [authedPassenger, setAuthedPassenger] =
+    useState<PassengerProfile | null>(null);
+
+  useEffect(() => {
+    // Keep `/` and `#/home` rendering the same home page; only redirect if resolved to login/app
+    const current = parseHashRoute();
+    if (routeState.route !== current.route) {
+      navigateHash(
+        routeState.route,
+        {
+          driver: routeState.driverCode,
+          merchOrderId: routeState.merchOrderId,
+        },
+        true,
+      );
+    }
+
+    const onHashChange = () => {
+      setRouteState(parseHashRoute());
+    };
+
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleLang = useCallback(() => {
+    setLang((l) => (l === 'en' ? 'am' : 'en'));
+  }, []);
+
+  const openPassengerApp = useCallback(() => {
+    navigateHash('app', { driver: routeState.driverCode });
+  }, [routeState.driverCode]);
+
+  const goHome = useCallback(() => {
+    navigateHash('home');
+  }, []);
+
+  const openLegal = useCallback((tab: LegalTab) => {
+    navigateHash(tab);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  if (routeState.route === 'admin') {
+    return <AdminApp onGoHome={goHome} />;
+  }
+
+  if (routeState.route === 'terms' || routeState.route === 'privacy') {
+    return (
+      <LegalDocumentsPage
+        tab={routeState.route}
+        onSelectTab={openLegal}
+        onGoHome={goHome}
+      />
+    );
+  }
+
+  if (routeState.route === 'delete-account') {
+    return (
+      <DeleteAccountPage
+        lang={lang}
+        onToggleLang={toggleLang}
+        onGoHome={goHome}
+        onOpenPrivacy={() => openLegal('privacy')}
+      />
+    );
+  }
+
+  if (routeState.route === 'login') {
+    return (
+      <PassengerLoginPage
+        lang={lang}
+        pendingDriverCode={routeState.driverCode}
+        onToggleLang={toggleLang}
+        onGoHome={goHome}
+        onAuthenticated={(passenger) => {
+          setAuthedPassenger(passenger);
+          navigateHash('app', { driver: routeState.driverCode });
+        }}
+      />
+    );
+  }
+
+  if (routeState.route === 'app') {
+    return (
+      <PassengerApp
+        lang={lang}
+        initialDriverCode={routeState.driverCode}
+        initialOrderId={routeState.merchOrderId}
+        initialPassenger={authedPassenger}
+        onToggleLang={toggleLang}
+        onRequireLogin={(driverCode) => {
+          navigateHash('login', { driver: driverCode ?? null });
+        }}
+        onGoHome={goHome}
+      />
+    );
+  }
+
+  return (
+    <LandingPage
+      lang={lang}
+      onToggleLang={toggleLang}
+      onOpenApp={openPassengerApp}
+      onOpenTerms={() => openLegal('terms')}
+      onOpenPrivacy={() => openLegal('privacy')}
+      onOpenDeleteAccount={() => {
+        navigateHash('delete-account');
+        window.scrollTo({ top: 0 });
+      }}
+    />
+  );
+}
+
+export default App;

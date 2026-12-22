@@ -55,7 +55,7 @@ class ProfileTab extends StatelessWidget {
                     children: [
                       TarifPayLogo(width: 112),
                       Text(
-                        'ቴሌብር telebirr',
+                        'AddisPay',
                         style: TextStyle(
                           color: Color(0xFF1D8FD1),
                           fontWeight: FontWeight.w800,
@@ -74,7 +74,7 @@ class ProfileTab extends StatelessWidget {
                       ),
                       children: [
                         TextSpan(
-                          text: 'ቴሌብር SuperApp',
+                          text: 'AddisPay / QR',
                           style: TextStyle(color: Color(0xFF1D8FD1)),
                         ),
                         TextSpan(text: ' ስካን ያድርጉ ይክፈሉ!!'),
@@ -90,7 +90,7 @@ class ProfileTab extends StatelessWidget {
                       border: Border.all(color: AppColors.yellow, width: 2),
                     ),
                     child: DeterministicQrMatrix(
-                      data: 'LK-${driver.driverCode}',
+                      data: 'TP-${driver.driverCode}',
                       size: 190,
                     ),
                   ),
@@ -131,7 +131,7 @@ class ProfileTab extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         const Text(
-                          'Lekfel.com',
+                          'TarifPay',
                           style: TextStyle(
                             color: Color(0xFF111111),
                             fontSize: 11,

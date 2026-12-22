@@ -600,7 +600,7 @@ class _DashboardTabState extends State<DashboardTab> {
               ),
               Flexible(
                 child: Text(
-                  '$carModel · ${seats.length} seats · ${c.isRealtimeConnected ? 'Live Telebirr sync' : 'Updates automatically when passengers pay on Telebirr.'}',
+                  '$carModel · ${seats.length} seats · ${c.isRealtimeConnected ? 'Live AddisPay sync' : 'Updates automatically when passengers pay via AddisPay.'}',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: muted, fontSize: 12),
                 ),

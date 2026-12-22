@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
+import { addispayRouter } from './addispay.routes';
 import { adminRouter } from './admin.routes';
 import { authRouter } from './auth.routes';
 import { driverRouter } from './driver.routes';
@@ -14,7 +15,7 @@ export const apiRouter = Router();
 apiRouter.get('/health', (_req, res) => {
   res.json({
     ok: true,
-    service: 'lekfel-driver-backend',
+    service: 'tarifpay-backend',
     timestamp: new Date().toISOString(),
   });
 });
@@ -36,6 +37,7 @@ apiRouter.get('/health/db', async (_req, res) => {
   }
 });
 
+apiRouter.use('/addispay', addispayRouter);
 apiRouter.use('/admin', adminRouter);
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/driver', driverRouter);

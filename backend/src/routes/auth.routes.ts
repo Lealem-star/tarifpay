@@ -2,16 +2,16 @@ import bcrypt from 'bcryptjs';
 import { OtpPurpose } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
-import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import { signDriverToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
 import { recordAuditLog } from '../services/auditLog.service';
 import {
-  isGeezSmsConfigured,
-  sendSingleSms,
-} from '../services/geezsms.service';
+  exposeDevOtp,
+  issueOtp,
+  verifyLatestOtp,
+} from '../services/otp.service';
 import {
   createEmptySeatsJson,
   getSeatCountForCarModel,
@@ -79,93 +79,6 @@ async function generateUniqueDriverCode(): Promise<string> {
     if (!existing) return code;
   }
   return String(Date.now()).slice(-6);
-}
-
-const exposeDevOtp =
-  env.ALLOW_DEV_OTP === 'true' ||
-  (env.NODE_ENV !== 'production' && !isGeezSmsConfigured());
-
-async function issueOtp(phone: string, purpose: OtpPurpose): Promise<string> {
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  const codeHash = await bcrypt.hash(code, 8);
-  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
-
-  await prisma.otpVerification.create({
-    data: {
-      phone,
-      codeHash,
-      purpose,
-      expiresAt,
-    },
-  });
-
-  if (isGeezSmsConfigured()) {
-    const msg =
-      purpose === OtpPurpose.PIN_RESET
-        ? `Your TarifPay PIN reset code is: ${code}. It expires in 5 minutes.`
-        : `Your TarifPay verification code is: ${code}. It expires in 5 minutes.`;
-    try {
-      await sendSingleSms({ phone, msg });
-    } catch (err) {
-      if (env.ALLOW_DEV_OTP !== 'true') {
-        throw err;
-      }
-      console.warn(
-        `[OTP:${purpose}] GeezSMS failed, falling back to devOtp for +251${phone}:`,
-        err instanceof Error ? err.message : err,
-      );
-    }
-  } else if (env.NODE_ENV !== 'production') {
-    console.log(`[OTP:${purpose}] +251${phone} -> ${code}`);
-  }
-  return code;
-}
-
-async function verifyLatestOtp(phone: string, purpose: OtpPurpose, code: string) {
-  const record = await prisma.otpVerification.findFirst({
-    where: {
-      phone,
-      purpose,
-      consumedAt: null,
-      expiresAt: { gt: new Date() },
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  if (!record) {
-    throw new HttpError(400, 'Verification code expired or not found.');
-  }
-
-  if (record.attempts >= 5) {
-    await prisma.otpVerification.update({
-      where: { id: record.id },
-      data: { consumedAt: new Date() },
-    });
-    throw new HttpError(429, 'Too many invalid OTP attempts. Request a new code.');
-  }
-
-  const valid = await bcrypt.compare(code, record.codeHash);
-  if (!valid) {
-    const nextAttempts = record.attempts + 1;
-    await prisma.otpVerification.update({
-      where: { id: record.id },
-      data: {
-        attempts: nextAttempts,
-        ...(nextAttempts >= 5 ? { consumedAt: new Date() } : {}),
-      },
-    });
-    throw new HttpError(
-      400,
-      nextAttempts >= 5
-        ? 'Too many invalid OTP attempts. Request a new code.'
-        : 'Invalid verification code.',
-    );
-  }
-
-  await prisma.otpVerification.update({
-    where: { id: record.id },
-    data: { consumedAt: new Date() },
-  });
 }
 
 export async function buildDriverBootstrap(driverId: string) {

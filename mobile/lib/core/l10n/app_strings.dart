@@ -52,26 +52,27 @@ class AppStrings {
     'Continue': 'ቀጥል',
     'Not now': 'አሁን አይደለም',
     'App permissions': 'የመተግበሪያ ፈቃዶች',
+    'TarifPay account': 'የታሪፍ ፔይ አካውንት',
     'Permissions intro':
-        'ልክፈል ኢንተርኔት ባይኖርም ወይም ስክሪኑ ቢጠፋም ወንበሮችን እንደተከፈለ ለማሳየትና እያንዳንዱን ክፍያ ለማሰማት፣ እንዲሁም ትራፊክ የተጨናነቀበትንና የታክሲ እጥረት ያለበትን ቦታ በፍጥነት ለማሳወቅ እነዚህን ይፈልጋል።',
+        'ታሪፍ ፔይ ኢንተርኔት ባይኖርም ወይም ስክሪኑ ቢጠፋም ወንበሮችን እንደተከፈለ ለማሳየትና እያንዳንዱን ክፍያ ለማሰማት፣ እንዲሁም ትራፊክ የተጨናነቀበትንና የታክሲ እጥረት ያለበትን ቦታ በፍጥነት ለማሳወቅ እነዚህን ይፈልጋል።',
     'SMS messages': 'የኤስኤምኤስ መልእክቶች',
     'SMS desc 1':
-        'ኢንተርኔት በሌለበት ጊዜ ወንበሮችን እንደተከፈለ ለማሳየትና ክፍያውን ለማሰማት ከልክፈል፣ ከቴሌብር እና ከባንኮች የሚመጡ የክፍያ መልእክቶችን ያነባል። ሌሎች መልእክቶች ችላ ይባላሉ።',
+        'ኢንተርኔት በሌለበት ጊዜ ወንበሮችን እንደተከፈለ ለማሳየትና ክፍያውን ለማሰማት ከታሪፍ ፔይ፣ ከቴሌብር እና ከባንኮች የሚመጡ የክፍያ መልእክቶችን ያነባል። ሌሎች መልእክቶች ችላ ይባላሉ።',
     'SMS desc 2': 'መልእክቶቹ በዚህ ስልክ ላይ ብቻ ይቆያሉ። በፍጹም አይላኩም፣ ለማንም አይጋሩም።',
     'Battery usage': 'የባትሪ አጠቃቀም',
-    'Battery desc 1': 'ስክሪኑ ቢጠፋም ወይም መተግበሪያው ቢዘጋም ልክፈል ክፍያዎችን እንዲያሰማ ያስችላል።',
-    'Battery desc 2': 'ያለበለዚያ አንድሮይድ ባትሪ ለመቆጠብ ልክፈልን ሊያቆም ይችላል።',
+    'Battery desc 1': 'ስክሪኑ ቢጠፋም ወይም መተግበሪያው ቢዘጋም ታሪፍ ፔይ ክፍያዎችን እንዲያሰማ ያስችላል።',
+    'Battery desc 2': 'ያለበለዚያ አንድሮይድ ባትሪ ለመቆጠብ ታሪፍ ፔይን ሊያቆም ይችላል።',
   };
 
   static const Map<String, String> _en = {
     'Permissions intro':
-        'Lekfel needs these to show seats as paid and announce each payment even without internet or with the screen off, and to quickly tell you where traffic is heavy and taxis are scarce.',
+        'TarifPay needs these to show seats as paid and announce each payment even without internet or with the screen off, and to quickly tell you where traffic is heavy and taxis are scarce.',
     'SMS desc 1':
-        'Reads payment messages from Lekfel, telebirr and banks so seats show as paid and the payment is announced when there is no internet. Other messages are ignored.',
+        'Reads payment messages from TarifPay, telebirr and banks so seats show as paid and the payment is announced when there is no internet. Other messages are ignored.',
     'SMS desc 2': 'Messages stay on this phone. They are never uploaded or shared.',
     'Battery desc 1':
-        'Lets Lekfel announce payments when the screen is off or the app is closed.',
-    'Battery desc 2': 'Otherwise Android may stop Lekfel to save battery.',
+        'Lets TarifPay announce payments when the screen is off or the app is closed.',
+    'Battery desc 2': 'Otherwise Android may stop TarifPay to save battery.',
   };
 
   static String get(AppLanguage lang, String key) {

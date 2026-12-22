@@ -1,0 +1,323 @@
+import crypto from 'crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { optionalPassenger, signPassengerToken } from '../middleware/auth';
+import { asyncHandler, HttpError } from '../middleware/error';
+import { recordAuditLog } from '../services/auditLog.service';
+import {
+  createAddisPayOrder,
+  isAddisPayLiveConfigured,
+} from '../services/addispay.service';
+import { settlePaymentOrder } from '../services/paymentSettlement.service';
+import { normalizePhone, parseSeatsJson } from '../utils/driverSerializer';
+
+export const addispayRouter = Router();
+
+const passengerPhoneSchema = z
+  .string()
+  .transform(normalizePhone)
+  .refine((v) => /^[97]\d{8}$/.test(v), {
+    message: 'Enter a valid phone number (09xxxxxxxx or 07xxxxxxxx).',
+  });
+
+const preOrderSchema = z.object({
+  driverCode: z.string().trim().min(4),
+  seatNumber: z.coerce.number().int().min(1).max(40).optional(),
+  amount: z.coerce.number().positive('Enter an amount above 0.').optional(),
+  stopId: z.string().trim().optional(),
+  phone: passengerPhoneSchema.optional(),
+  fullName: z.string().trim().max(120).optional(),
+  redirectUrl: z.string().url().optional(),
+});
+
+const sandboxConfirmSchema = z.object({
+  merchOrderId: z.string().trim().min(4),
+});
+
+function cleanDriverCode(raw: string): string {
+  return raw.trim().replace(/^(?:TP|LK)-/i, '').replace(/\s+/g, '');
+}
+
+/**
+ * Creates a pending PaymentOrder in TiDB and initializes an AddisPay Checkout API v2 order.
+ * If the passenger provides their phone number during checkout, links/creates their Passenger profile
+ * and returns a session JWT so they don't need a separate login screen before choosing a seat.
+ */
+addispayRouter.post(
+  '/pre-order',
+  optionalPassenger,
+  asyncHandler(async (req, res) => {
+    const input = preOrderSchema.parse(req.body);
+    const driverCode = cleanDriverCode(input.driverCode);
+
+    const driver = await prisma.driver.findUnique({ where: { driverCode } });
+    if (!driver || !driver.isVerified) {
+      throw new HttpError(404, 'Driver not found or not verified.');
+    }
+
+    const active = await prisma.trip.findFirst({
+      where: { driverId: driver.id, status: 'ACTIVE' },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (!active) {
+      throw new HttpError(400, 'Driver has no active trip right now.');
+    }
+
+    const seats = parseSeatsJson(active.seatsJson, active.seatCount);
+    if (input.seatNumber !== undefined) {
+      if (input.seatNumber > active.seatCount) {
+        throw new HttpError(
+          400,
+          `Seat ${input.seatNumber} is out of range for ${driver.carModel} (${active.seatCount} seats).`,
+        );
+      }
+      if (seats[input.seatNumber - 1]) {
+        throw new HttpError(409, `Seat ${input.seatNumber} is already paid.`);
+      }
+    } else if (driver.paymentMode === 'ADVANCED') {
+      throw new HttpError(400, 'Please select a seat number.');
+    }
+
+    let passengerId = req.passengerId ?? null;
+    let issuedToken: string | undefined;
+    let passengerRecord: {
+      id: string;
+      fullName: string;
+      phone: string | null;
+      coinsBalance: number;
+      lifetimeCoins: number;
+      totalTrips: number;
+      totalSpent: number;
+    } | null = null;
+
+    if (!passengerId && input.phone) {
+      const webOpenId = `web_${input.phone}`;
+      const existingPassenger = await prisma.passenger.findFirst({
+        where: {
+          OR: [{ telebirrOpenId: webOpenId }, { phone: input.phone }],
+        },
+      });
+      const upserted = existingPassenger
+        ? await prisma.passenger.update({
+            where: { id: existingPassenger.id },
+            data: {
+              ...(input.fullName?.trim()
+                ? { fullName: input.fullName.trim() }
+                : {}),
+              phone: input.phone,
+            },
+          })
+        : await prisma.passenger.create({
+            data: {
+              telebirrOpenId: webOpenId,
+              fullName: input.fullName?.trim() || 'TarifPay Passenger',
+              phone: input.phone,
+            },
+          });
+
+      passengerId = upserted.id;
+      issuedToken = signPassengerToken(upserted.id);
+      passengerRecord = {
+        id: upserted.id,
+        fullName: upserted.fullName,
+        phone: upserted.phone,
+        coinsBalance: upserted.coinsBalance,
+        lifetimeCoins: upserted.lifetimeCoins,
+        totalTrips: upserted.totalTrips,
+        totalSpent: Number(upserted.totalSpent),
+      };
+    }
+
+    let fareAmount = input.amount;
+    if (fareAmount === undefined) {
+      const routeId = active.routeId ?? driver.activeRouteId;
+      const route = routeId
+        ? await prisma.route.findUnique({
+            where: { id: routeId },
+            include: { stops: true },
+          })
+        : null;
+      if (input.stopId && route) {
+        const stop = route.stops.find((s) => s.id === input.stopId);
+        if (!stop) throw new HttpError(404, 'Selected stop not found.');
+        fareAmount = Number(stop.fare);
+      } else {
+        fareAmount = route ? Number(route.fare) : 50;
+      }
+    }
+
+    const merchOrderId = `AP${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const created = await createAddisPayOrder({
+      txRef: merchOrderId,
+      title: `TarifPay ${driver.fullName}${input.seatNumber ? ` Seat ${input.seatNumber}` : ''}`,
+      amount: fareAmount,
+      phone: input.phone ?? '911000000',
+      fullName: input.fullName,
+      redirectUrl: input.redirectUrl,
+    });
+
+    const order = await prisma.paymentOrder.create({
+      data: {
+        merchOrderId,
+        prepayId: created.uuid,
+        driverId: driver.id,
+        tripId: active.id,
+        passengerId,
+        seatNumber: input.seatNumber ?? null,
+        stopId: input.stopId ?? null,
+        amount: fareAmount,
+        status: 'PENDING',
+      },
+    });
+
+    res.status(201).json({
+      mode: created.mode,
+      orderId: order.id,
+      merchOrderId: order.merchOrderId,
+      uuid: created.uuid,
+      checkoutUrl: created.checkoutUrl,
+      amount: fareAmount,
+      seatNumber: order.seatNumber,
+      ...(issuedToken ? { token: issuedToken } : {}),
+      ...(passengerRecord ? { passenger: passengerRecord } : {}),
+      driver: {
+        driverCode: driver.driverCode,
+        fullName: driver.fullName,
+        carModel: driver.carModel,
+        plateNumber: driver.plateNumber,
+      },
+    });
+  }),
+);
+
+/**
+ * AddisPay server-to-server payment callback webhook (`success_callback_url` / `error_callback_url`).
+ */
+addispayRouter.post(
+  '/notify',
+  asyncHandler(async (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const dataObj =
+      body.data && typeof body.data === 'object'
+        ? (body.data as Record<string, unknown>)
+        : body;
+
+    const merchOrderId = String(
+      dataObj.tx_ref ??
+        body.tx_ref ??
+        dataObj.merch_order_id ??
+        body.merch_order_id ??
+        '',
+    ).trim();
+
+    const statusRaw = String(
+      dataObj.status ??
+        body.status ??
+        dataObj.payment_status ??
+        body.payment_status ??
+        'success',
+    ).toLowerCase();
+
+    const transId =
+      typeof dataObj.uuid === 'string'
+        ? dataObj.uuid
+        : typeof dataObj.transaction_id === 'string'
+          ? dataObj.transaction_id
+          : undefined;
+
+    if (!merchOrderId) {
+      throw new HttpError(400, 'Missing tx_ref / merchOrderId.');
+    }
+
+    if (
+      statusRaw === 'success' ||
+      statusRaw === 'completed' ||
+      statusRaw === 'paid' ||
+      statusRaw === 'pay_success'
+    ) {
+      await settlePaymentOrder(merchOrderId, transId);
+      recordAuditLog({
+        actorType: 'SYSTEM',
+        action: 'ADDISPAY_NOTIFY_SETTLED',
+        status: 'SUCCESS',
+        req,
+        details: merchOrderId,
+      });
+    } else if (statusRaw === 'failed' || statusRaw === 'error' || statusRaw === 'cancelled') {
+      await prisma.paymentOrder.updateMany({
+        where: { merchOrderId, status: 'PENDING' },
+        data: { status: 'FAILED' },
+      });
+    }
+
+    res.json({ ok: true, status: 'received' });
+  }),
+);
+
+/**
+ * Sandbox simulator confirmation endpoint (disabled when ADDISPAY_MODE=live).
+ */
+addispayRouter.post(
+  '/sandbox-confirm',
+  asyncHandler(async (req, res) => {
+    if (isAddisPayLiveConfigured()) {
+      throw new HttpError(
+        403,
+        'Sandbox confirmation is disabled while ADDISPAY_MODE=live.',
+      );
+    }
+
+    const { merchOrderId } = sandboxConfirmSchema.parse(req.body);
+    const settled = await settlePaymentOrder(
+      merchOrderId,
+      `AP_SBX_${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    );
+
+    res.json({
+      ok: true,
+      ...settled,
+    });
+  }),
+);
+
+/**
+ * Verifies current backend settlement state of an AddisPay PaymentOrder.
+ */
+addispayRouter.get(
+  '/orders/:merchOrderId',
+  optionalPassenger,
+  asyncHandler(async (req, res) => {
+    const merchOrderId = String(req.params.merchOrderId ?? '').trim();
+    if (!merchOrderId || merchOrderId.length < 4) {
+      throw new HttpError(400, 'Invalid merchOrderId.');
+    }
+
+    const order = await prisma.paymentOrder.findUnique({
+      where: { merchOrderId },
+      select: {
+        merchOrderId: true,
+        status: true,
+        amount: true,
+        seatNumber: true,
+        passengerId: true,
+        paidAt: true,
+        createdAt: true,
+      },
+    });
+
+    if (!order) {
+      throw new HttpError(404, 'Payment order not found.');
+    }
+
+    res.json({
+      merchOrderId: order.merchOrderId,
+      status: order.status,
+      amount: Number(order.amount),
+      seatNumber: order.seatNumber,
+      coinsEarned: order.status === 'PAID' && order.passengerId ? 10 : 0,
+      paidAt: order.paidAt ? order.paidAt.toISOString() : null,
+      createdAt: order.createdAt.toISOString(),
+    });
+  }),
+);

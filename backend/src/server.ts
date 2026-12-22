@@ -5,7 +5,7 @@ import { prisma } from './lib/prisma';
 const app = createApp();
 
 const server = app.listen(env.PORT, () => {
-  console.log(`Lekfel Driver API listening on http://localhost:${env.PORT}`);
+  console.log(`TarifPay API listening on http://localhost:${env.PORT}`);
 });
 
 async function shutdown(signal: string) {
