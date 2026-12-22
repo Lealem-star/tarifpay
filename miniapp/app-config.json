@@ -1,0 +1,17 @@
+{
+  "pages": [
+    "index.html"
+  ],
+  "entryPagePath": "index.html",
+  "page": {},
+  "global": {
+    "window": {
+      "backgroundTextStyle": "dark",
+      "navigationBarBackgroundColor": "#ffffff",
+      "navigationBarTitleText": "TarifPay",
+      "navigationBarTextStyle": "black",
+      "capsuleTheme": "dark"
+    }
+  },
+  "type": "legacy"
+}

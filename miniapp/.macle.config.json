@@ -1,0 +1,8 @@
+{
+  "buildType": 1,
+  "buildCmd": "npm run build",
+  "buildDist": "dist",
+  "entryPagePath": "index.html",
+  "appID": "tarifpay_h5_miniapp",
+  "isCompile": false
+}

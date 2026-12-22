@@ -83,3 +83,24 @@ export interface PreOrderResponse {
     plateNumber: string;
   };
 }
+
+export interface OrderVerificationResponse {
+  merchOrderId: string;
+  status: 'PENDING' | 'PAID' | 'FAILED';
+  amount: number;
+  seatNumber: number | null;
+  coinsEarned: number;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export type BridgeRuntimeKind =
+  | 'macle_jsapi'
+  | 'macle_legacy_webview'
+  | 'browser';
+
+export type NativePaymentOutcome =
+  | { status: 'verify_required'; message?: string }
+  | { status: 'cancelled'; message: string }
+  | { status: 'failed'; message: string }
+  | { status: 'browser_fallback' };

@@ -1,11 +1,32 @@
 @import "tailwindcss";
 
 @layer base {
+  html,
   body {
-    font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', system-ui, sans-serif;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
   }
 
-  h1, h2, h3, .font-display {
-    font-family: 'Outfit', 'Noto Sans Ethiopic', system-ui, sans-serif;
+  body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', system-ui, -apple-system,
+      sans-serif;
   }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Outfit', 'Noto Sans Ethiopic', system-ui, -apple-system,
+      sans-serif;
+  }
+}
+
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }

@@ -251,3 +251,45 @@ telebirrRouter.post(
     });
   }),
 );
+
+/**
+ * Verifies current backend settlement state of a Telebirr PaymentOrder.
+ * Frontend must poll/check this endpoint rather than trusting client-side SDK callbacks alone.
+ */
+telebirrRouter.get(
+  '/orders/:merchOrderId',
+  optionalPassenger,
+  asyncHandler(async (req, res) => {
+    const merchOrderId = String(req.params.merchOrderId ?? '').trim();
+    if (!merchOrderId || merchOrderId.length < 4) {
+      throw new HttpError(400, 'Invalid merchOrderId.');
+    }
+
+    const order = await prisma.paymentOrder.findUnique({
+      where: { merchOrderId },
+      select: {
+        merchOrderId: true,
+        status: true,
+        amount: true,
+        seatNumber: true,
+        passengerId: true,
+        paidAt: true,
+        createdAt: true,
+      },
+    });
+
+    if (!order) {
+      throw new HttpError(404, 'Payment order not found.');
+    }
+
+    res.json({
+      merchOrderId: order.merchOrderId,
+      status: order.status,
+      amount: Number(order.amount),
+      seatNumber: order.seatNumber,
+      coinsEarned: order.status === 'PAID' && order.passengerId ? 10 : 0,
+      paidAt: order.paidAt ? order.paidAt.toISOString() : null,
+      createdAt: order.createdAt.toISOString(),
+    });
+  }),
+);

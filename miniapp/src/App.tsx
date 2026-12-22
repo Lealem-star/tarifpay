@@ -8,9 +8,11 @@ import {
   Languages,
   LogOut,
   Menu,
+  RefreshCw,
   Star,
   User,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -19,10 +21,16 @@ import { VehicleSeatSelector } from './components/VehicleSeatSelector';
 import {
   apiRequest,
   getPassengerToken,
+  getPendingOrder,
+  savePendingOrder,
   setPassengerToken,
   tr,
+  verifyPaymentOrder,
 } from './lib/api';
-import { getTelebirrAuthCode } from './lib/telebirrBridge';
+import {
+  getTelebirrAuthCode,
+  showNativeToast,
+} from './lib/telebirrBridge';
 import { JoinTaxiPage } from './pages/JoinTaxiPage';
 import {
   PassengerProfilePage,
@@ -50,11 +58,16 @@ export function App() {
   const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [paySheetOpen, setPaySheetOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [retryDriverCode, setRetryDriverCode] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  );
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   const showToast = useCallback((text: string, ok = false) => {
     setToast({ text, ok });
-    setTimeout(() => setToast(null), 3200);
+    showNativeToast(text, ok);
+    window.setTimeout(() => setToast(null), 3500);
   }, []);
 
   const loadPassengerMe = useCallback(async () => {
@@ -63,7 +76,7 @@ export function App() {
       setPassenger(me.passenger);
       setTravels(me.travels);
     } catch {
-      // Ignore if passenger session cleared
+      // Ignore if session cleared or unauthenticated yet
     }
   }, []);
 
@@ -74,7 +87,7 @@ export function App() {
       return;
     }
     try {
-      const authCode = await getTelebirrAuthCode();
+      const { authCode } = await getTelebirrAuthCode();
       const res = await apiRequest<{ token: string; passenger: PassengerProfile }>(
         '/telebirr/auth',
         {
@@ -92,6 +105,7 @@ export function App() {
   const joinDriver = useCallback(
     async (driverCode: string) => {
       setLoading(true);
+      setRetryDriverCode(null);
       try {
         const clean = driverCode.trim().replace(/^LK-/i, '').replace(/\s+/g, '');
         const res = await apiRequest<DriverLookupResponse>(
@@ -101,7 +115,9 @@ export function App() {
         setSelectedSeat(null);
         setPage('dashboard');
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Driver not found.');
+        const msg = err instanceof Error ? err.message : 'Driver not found.';
+        setRetryDriverCode(driverCode.trim());
+        showToast(msg);
       } finally {
         setLoading(false);
       }
@@ -109,14 +125,62 @@ export function App() {
     [showToast],
   );
 
+  // Reconcile any pending Telebirr order after return/reload inside WebView
+  const checkPendingOrderOnResume = useCallback(
+    async (explicitOrderId?: string | null) => {
+      const pending = getPendingOrder();
+      const orderId = explicitOrderId || pending?.merchOrderId;
+      if (!orderId) return;
+
+      try {
+        const check = await verifyPaymentOrder(orderId);
+        if (check.status === 'PAID') {
+          savePendingOrder(null);
+          showToast(
+            `Payment verified! +${check.coinsEarned || 10} TarifPay coin`,
+            true,
+          );
+          await loadPassengerMe();
+          if (pending?.driverCode) {
+            await joinDriver(pending.driverCode);
+          }
+        } else if (check.status === 'FAILED') {
+          savePendingOrder(null);
+          showToast('Previous Telebirr payment failed or expired.');
+        }
+      } catch {
+        // Silent retry later if transient network issue
+      }
+    },
+    [joinDriver, loadPassengerMe, showToast],
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
   useEffect(() => {
     void autoSignIn();
     const params = new URLSearchParams(window.location.search);
-    const driverParam = params.get('driver');
+    const driverParam =
+      params.get('driver') || params.get('driverCode');
+    const orderParam =
+      params.get('merchOrderId') || params.get('orderId');
+
     if (driverParam) {
       void joinDriver(driverParam);
     }
-  }, [autoSignIn, joinDriver]);
+    if (orderParam || getPendingOrder()) {
+      void checkPendingOrderOnResume(orderParam);
+    }
+  }, [autoSignIn, checkPendingOrderOnResume, joinDriver]);
 
   async function handleNextStop() {
     if (!lookup) return;
@@ -141,7 +205,7 @@ export function App() {
       return;
     }
     if (lookup.driver.paymentMode === 'ADVANCED' && selectedSeat === null) {
-      showToast('Please select your seat first.');
+      showToast(tr(lang, 'Select your seat below'));
       return;
     }
     setPaySheetOpen(true);
@@ -160,7 +224,7 @@ export function App() {
     <div className="min-h-screen bg-slate-200 sm:py-6">
       <div className="relative mx-auto flex min-h-screen max-w-[430px] flex-col overflow-hidden bg-[#F5F8FB] shadow-2xl sm:min-h-[840px] sm:rounded-3xl sm:border sm:border-slate-200">
         {/* Telebirr SuperApp Container Top Bar */}
-        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
+        <div className="safe-top flex items-center justify-between border-b border-slate-200 bg-white px-4 pb-3">
           <button
             type="button"
             onClick={() => {
@@ -185,6 +249,14 @@ export function App() {
           </button>
         </div>
 
+        {/* Offline Banner */}
+        {isOffline && (
+          <div className="flex items-center gap-2 bg-rose-600 px-4 py-2 text-xs font-bold text-white">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>Offline — Check mobile data to join a taxi or pay fare.</span>
+          </div>
+        )}
+
         {/* Mini App Header */}
         <div className="flex items-center justify-between px-4 py-3">
           <button
@@ -200,7 +272,10 @@ export function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setPage('coins')}
+              onClick={() => {
+                void loadPassengerMe();
+                setPage('coins');
+              }}
               className="flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-extrabold text-slate-900"
             >
               <Star className="h-4 w-4 fill-[#FDB82B] text-[#FDB82B]" />
@@ -276,6 +351,7 @@ export function App() {
                 onClick={() => {
                   setMenuOpen(false);
                   setPassengerToken(null);
+                  savePendingOrder(null);
                   setLookup(null);
                   setPage('join');
                   void autoSignIn();
@@ -310,9 +386,28 @@ export function App() {
         )}
 
         {/* Main Content */}
-        <main className="flex-1 overflow-y-auto pb-6">
+        <main className="safe-bottom flex-1 overflow-y-auto">
           {page === 'join' && (
-            <JoinTaxiPage onJoinDriver={joinDriver} loading={loading} />
+            <>
+              <JoinTaxiPage
+                lang={lang}
+                onJoinDriver={joinDriver}
+                onNotice={(msg) => showToast(msg)}
+                loading={loading}
+              />
+              {retryDriverCode && !loading && (
+                <div className="px-4">
+                  <button
+                    type="button"
+                    onClick={() => void joinDriver(retryDriverCode)}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-900"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {tr(lang, 'Retry Connection')} ({retryDriverCode})
+                  </button>
+                </div>
+              )}
+            </>
           )}
 
           {page === 'dashboard' && lookup && (
@@ -394,6 +489,7 @@ export function App() {
 
           {page === 'profile' && passenger && (
             <PassengerProfilePage
+              lang={lang}
               passenger={passenger}
               travels={travels}
               onUpdateName={async (fullName) => {
@@ -413,11 +509,19 @@ export function App() {
           )}
 
           {page === 'history' && passenger && (
-            <TravelHistoryPage passenger={passenger} travels={travels} />
+            <TravelHistoryPage
+              lang={lang}
+              passenger={passenger}
+              travels={travels}
+            />
           )}
 
           {page === 'coins' && passenger && (
-            <TarifPayCoinPage passenger={passenger} travels={travels} />
+            <TarifPayCoinPage
+              lang={lang}
+              passenger={passenger}
+              travels={travels}
+            />
           )}
         </main>
 
