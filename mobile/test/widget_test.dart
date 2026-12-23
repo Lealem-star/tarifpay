@@ -319,7 +319,7 @@ void main() {
 
       expect(
         find.text(
-          'Bajaj (Tripod) · 3 seats · Updates automatically when passengers pay on Telebirr.',
+          'Bajaj (Tripod) · 3 seats · Updates automatically when passengers pay via AddisPay.',
         ),
         findsOneWidget,
       );

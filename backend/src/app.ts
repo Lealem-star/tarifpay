@@ -19,12 +19,16 @@ export function createApp() {
     }),
   );
 
+  const corsOrigins = env.CORS_ORIGIN.split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.use(
     cors({
       origin:
-        env.CORS_ORIGIN === '*'
+        corsOrigins.length === 0 || corsOrigins.includes('*')
           ? true
-          : env.CORS_ORIGIN.split(',').map((o) => o.trim()),
+          : corsOrigins,
       methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),

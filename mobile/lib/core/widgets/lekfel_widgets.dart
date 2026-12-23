@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../state/app_controller.dart';
 import '../theme/app_colors.dart';
@@ -156,58 +157,15 @@ class DeterministicQrMatrix extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _QrPainter(data)),
+    return QrImageView(
+      data: data,
+      version: QrVersions.auto,
+      size: size,
+      backgroundColor: Colors.white,
+      errorCorrectionLevel: QrErrorCorrectLevel.M,
+      padding: const EdgeInsets.all(4),
     );
   }
-}
-
-class _QrPainter extends CustomPainter {
-  _QrPainter(this.data);
-  final String data;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const n = 25;
-    final u = size.width / n;
-    final paint = Paint()..color = Colors.black;
-
-    var h = 0;
-    for (final code in data.codeUnits) {
-      h = ((h * 31) + code) & 0xFFFFFFFF;
-    }
-
-    bool isFinder(int x, int y) =>
-        (x < 8 && y < 8) || (x > 16 && y < 8) || (x < 8 && y > 16);
-
-    for (var y = 0; y < n; y++) {
-      for (var x = 0; x < n; x++) {
-        bool on;
-        if (isFinder(x, y)) {
-          final lx = x > 16 ? x - 18 : x;
-          final ly = y > 16 ? y - 18 : y;
-          on = lx == 0 ||
-              ly == 0 ||
-              lx == 6 ||
-              ly == 6 ||
-              (lx > 1 && lx < 5 && ly > 1 && ly < 5);
-          if (lx == 7 || ly == 7) on = false;
-        } else {
-          h = ((h * 1103515245) + 12345) & 0xFFFFFFFF;
-          on = ((h >> 16) & 1) == 1;
-        }
-        if (on) {
-          canvas.drawRect(Rect.fromLTWH(x * u, y * u, u, u), paint);
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _QrPainter oldDelegate) =>
-      oldDelegate.data != data;
 }
 
 Future<bool> showLekfelConfirmDialog({

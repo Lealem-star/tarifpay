@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/driver_models.dart';
@@ -206,12 +207,19 @@ class _DashboardTabState extends State<DashboardTab> {
                 ],
               ),
               TextButton.icon(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  c.showToast('Report sent to support (simulated)', isSuccess: true);
+                onPressed: () async {
+                  final d = c.driver;
+                  final summary =
+                      'TarifPay Audio Diagnostic | Driver: ${d?.driverCode ?? '-'} | Volume: ${c.volumePercent}% | Voice: ${d?.voiceEnabled ?? true}';
+                  await Clipboard.setData(ClipboardData(text: summary));
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  c.showToast(
+                    'Diagnostic summary copied — contact support +251934551781.',
+                    isSuccess: true,
+                  );
                 },
                 icon: const Icon(Icons.phone, size: 16),
-                label: const Text('Send report to support'),
+                label: const Text('Copy report for support'),
               ),
             ],
           ),

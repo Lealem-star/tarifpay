@@ -4,7 +4,7 @@ const PASSENGER_TOKEN_KEY = 'tarifpay_passenger_token';
 const LEGACY_MINIAPP_TOKEN_KEY = 'tarifpay_miniapp_token';
 const ADMIN_TOKEN_KEY = 'tarifpay_admin_token';
 const PENDING_ORDER_KEY = 'tarifpay_miniapp_pending_order';
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_TIMEOUT_MS = 30000;
 
 const DEFAULT_API_URL = 'https://tarifpay.onrender.com/api/v1';
 
@@ -73,6 +73,7 @@ function isLocalhostHostname(url: string): boolean {
 export function normalizeSecureApiUrl(candidate: string): string {
   const clean = candidate.trim().replace(/\/+$/, '');
   if (!clean) return DEFAULT_API_URL;
+  if (clean.startsWith('/')) return clean;
   if (clean.startsWith('http://') && !isLocalhostHostname(clean)) {
     return clean.replace(/^http:\/\//i, 'https://');
   }
@@ -89,9 +90,15 @@ export function normalizeSecureApiUrl(candidate: string): string {
 
 export function getApiBaseUrl(): string {
   const envUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
-  return normalizeSecureApiUrl(
-    (envUrl && envUrl.trim()) || DEFAULT_API_URL,
-  );
+  const candidate = (envUrl && envUrl.trim()) || DEFAULT_API_URL;
+  if (
+    candidate.startsWith('/') &&
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'file:'
+  ) {
+    return DEFAULT_API_URL;
+  }
+  return normalizeSecureApiUrl(candidate);
 }
 
 export function getPassengerToken(): string | null {

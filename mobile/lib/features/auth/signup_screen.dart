@@ -89,7 +89,7 @@ class _SignupScreenState extends State<SignupScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Sign up with your telebirr number.',
+            'Sign up with your mobile number.',
             style: TextStyle(color: muted),
           ),
           const SizedBox(height: 14),

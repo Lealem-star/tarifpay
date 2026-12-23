@@ -7,6 +7,14 @@ class AppConfig {
   static const String appName = 'TarifPay';
   static const String productionApiUrl =
       'https://tarifpay.onrender.com/api/v1';
+  static const String defaultPassengerPortalUrl =
+      'https://tarifpay.vercel.app';
+
+  static String get passengerPortalUrl {
+    const defined = String.fromEnvironment('PASSENGER_URL');
+    if (defined.isNotEmpty) return defined.replaceAll(RegExp(r'/+$'), '');
+    return defaultPassengerPortalUrl;
+  }
 
   /// Override at build/run time with:
   /// `flutter run --dart-define=API_BASE_URL=https://your-service.onrender.com/api/v1`

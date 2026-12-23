@@ -1,5 +1,10 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/models/driver_models.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_colors.dart';
@@ -12,6 +17,76 @@ class ProfileTab extends StatelessWidget {
   final AppController controller;
 
   Future<void> _openQrSheet(BuildContext context, DriverModel driver) async {
+    final qrBoundaryKey = GlobalKey();
+    final qrUrl = '${AppConfig.passengerPortalUrl}/?driver=${driver.driverCode}';
+    const channel = MethodChannel('com.tarifpay/qr_export');
+
+    Future<Uint8List?> capturePosterBytes() async {
+      final boundary = qrBoundaryKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null) {
+        controller.showToast('Could not capture QR poster.');
+        return null;
+      }
+      final image = await boundary.toImage(pixelRatio: 3.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) {
+        controller.showToast('Could not encode QR image.');
+        return null;
+      }
+      return byteData.buffer.asUint8List();
+    }
+
+    Future<void> downloadQrPoster(BuildContext sheetCtx) async {
+      try {
+        final pngBytes = await capturePosterBytes();
+        if (pngBytes == null) return;
+        final savedPath = await channel.invokeMethod<String>('saveQrPng', {
+          'bytes': pngBytes,
+          'filename': 'TarifPay_QR_${driver.driverCode}.png',
+        });
+        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+        controller.showToast(
+          savedPath != null
+              ? 'QR poster saved to $savedPath'
+              : 'QR poster downloaded!',
+          isSuccess: true,
+        );
+      } on MissingPluginException {
+        await Clipboard.setData(ClipboardData(text: qrUrl));
+        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+        controller.showToast(
+          'QR link copied to clipboard.',
+          isSuccess: true,
+        );
+      } catch (err) {
+        controller.showToast('Failed to save QR: $err');
+      }
+    }
+
+    Future<void> shareQrPoster(BuildContext sheetCtx) async {
+      final shareText =
+          'Pay ${driver.fullName} on TarifPay (Driver ID: ${driver.driverCode}): $qrUrl';
+      try {
+        final pngBytes = await capturePosterBytes();
+        if (pngBytes == null) return;
+        await channel.invokeMethod<bool>('shareQrPng', {
+          'bytes': pngBytes,
+          'filename': 'TarifPay_QR_${driver.driverCode}.png',
+          'text': shareText,
+        });
+      } on MissingPluginException {
+        await Clipboard.setData(ClipboardData(text: shareText));
+        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+        controller.showToast(
+          'Driver QR link copied to clipboard!',
+          isSuccess: true,
+        );
+      } catch (err) {
+        controller.showToast('Failed to share QR: $err');
+      }
+    }
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -41,107 +116,110 @@ class ProfileTab extends StatelessWidget {
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.yellow, width: 2),
-              ),
-              child: Column(
-                children: [
-                  const Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      TarifPayLogo(width: 112),
-                      Text(
-                        'AddisPay',
-                        style: TextStyle(
-                          color: Color(0xFF1D8FD1),
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  const Text.rich(
-                    TextSpan(
-                      text: 'በ',
-                      style: TextStyle(
-                        color: Color(0xFF111111),
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
+            RepaintBoundary(
+              key: qrBoundaryKey,
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.yellow, width: 2),
+                ),
+                child: Column(
+                  children: [
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        TextSpan(
-                          text: 'AddisPay / QR',
-                          style: TextStyle(color: Color(0xFF1D8FD1)),
-                        ),
-                        TextSpan(text: ' ስካን ያድርጉ ይክፈሉ!!'),
-                      ],
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.yellow, width: 2),
-                    ),
-                    child: DeterministicQrMatrix(
-                      data: 'TP-${driver.driverCode}',
-                      size: 190,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.yellow,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      children: [
-                        const Text(
-                          'የአሽከርካሪ መለያ:',
+                        TarifPayLogo(width: 112),
+                        Text(
+                          'AddisPay',
                           style: TextStyle(
-                            color: Color(0xFF111111),
+                            color: Color(0xFF1D8FD1),
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(10),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    const Text.rich(
+                      TextSpan(
+                        text: 'በ',
+                        style: TextStyle(
+                          color: Color(0xFF111111),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: 'AddisPay / QR',
+                            style: TextStyle(color: Color(0xFF1D8FD1)),
                           ),
-                          child: Text(
-                            driver.driverCode,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
+                          TextSpan(text: ' ስካን ያድርጉ ይክፈሉ!!'),
+                        ],
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.yellow, width: 2),
+                      ),
+                      child: DeterministicQrMatrix(
+                        data: qrUrl,
+                        size: 190,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.yellow,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        children: [
+                          const Text(
+                            'የአሽከርካሪ መለያ:',
+                            style: TextStyle(
                               color: Color(0xFF111111),
-                              fontSize: 28,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        const Text(
-                          'TarifPay',
-                          style: TextStyle(
-                            color: Color(0xFF111111),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                          const SizedBox(height: 4),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              driver.driverCode,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Color(0xFF111111),
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          const Text(
+                            'TarifPay',
+                            style: TextStyle(
+                              color: Color(0xFF111111),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -149,26 +227,20 @@ class ProfileTab extends StatelessWidget {
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      controller.showToast('Shared (simulated)', isSuccess: true);
-                    },
+                    onPressed: () => shareQrPoster(ctx),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF229ED9),
                       foregroundColor: Colors.white,
                       minimumSize: const Size.fromHeight(48),
                     ),
-                    icon: const Icon(Icons.send, size: 18),
+                    icon: const Icon(Icons.share, size: 18),
                     label: const Text('Share'),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      controller.showToast('Downloaded (simulated)', isSuccess: true);
-                    },
+                    onPressed: () => downloadQrPoster(ctx),
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(48),
                       shape: RoundedRectangleBorder(
@@ -461,7 +533,7 @@ class ProfileTab extends StatelessWidget {
                     onPressed: () {
                       Navigator.of(ctx).pop();
                       controller.showToast(
-                        'Second phone: coming soon (simulated)',
+                        'Second phone SMS alerts are coming soon.',
                         isSuccess: true,
                       );
                     },
