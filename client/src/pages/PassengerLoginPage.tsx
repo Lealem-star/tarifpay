@@ -1,11 +1,10 @@
-import { ArrowLeft, Languages, QrCode, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Languages, RefreshCw, ShieldCheck } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { apiRequest, setPassengerToken, tr } from '../lib/api';
 import type { Lang, PassengerProfile } from '../types';
 
 interface PassengerLoginPageProps {
   lang: Lang;
-  pendingDriverCode: string | null;
   onToggleLang: () => void;
   onGoHome: () => void;
   onAuthenticated: (passenger: PassengerProfile) => void;
@@ -13,7 +12,6 @@ interface PassengerLoginPageProps {
 
 export function PassengerLoginPage({
   lang,
-  pendingDriverCode,
   onToggleLang,
   onGoHome,
   onAuthenticated,
@@ -122,16 +120,6 @@ export function PassengerLoginPage({
           <ArrowLeft className="h-4 w-4" />
           <span>{tr(lang, 'Go to Home Page')}</span>
         </button>
-
-        {pendingDriverCode && (
-          <div className="mt-5 flex w-full items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950">
-            <QrCode className="h-4 w-4 shrink-0 text-[#D99B00]" />
-            <span>
-              Taxi Driver ID <span className="font-bold">{pendingDriverCode}</span>{' '}
-              detected — sign in with your phone to pick your seat & pay.
-            </span>
-          </div>
-        )}
 
         <div className="mt-6 w-full rounded-2xl bg-[#FBF2E9] p-6 shadow-xs sm:p-8">
           <h1 className="font-display text-2xl font-bold text-slate-900">

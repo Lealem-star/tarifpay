@@ -363,6 +363,8 @@ const AM_STRINGS: Record<string, string> = {
   Logout: 'ይውጡ',
   'Travel History': 'የጉዞ ታሪክ',
   'Edit Profile': 'መገለጫ አስተካክል',
+  Settings: 'ቅንብሮች',
+  'App Language': 'የመተግበሪያ ቋንቋ',
   Save: 'አስቀምጥ',
   'Travel Summary': 'የጉዞ ማጠቃለያ',
   'Total Trips': 'ጠቅላላ ጉዞዎች',

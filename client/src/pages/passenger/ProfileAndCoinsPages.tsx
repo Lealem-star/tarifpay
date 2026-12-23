@@ -4,6 +4,7 @@ import {
   Car,
   ChevronDown,
   Gift,
+  Languages,
   Lock,
   LogOut,
   Percent,
@@ -22,6 +23,7 @@ export function PassengerProfilePage({
   passenger,
   travels,
   onUpdateName,
+  onChangeLang,
   onOpenCoins,
   onOpenHistory,
   onLogout,
@@ -30,6 +32,7 @@ export function PassengerProfilePage({
   passenger: PassengerProfile;
   travels: TravelRecord[];
   onUpdateName: (name: string) => Promise<void>;
+  onChangeLang: (lang: Lang) => void;
   onOpenCoins: () => void;
   onOpenHistory: () => void;
   onLogout: () => void;
@@ -166,6 +169,50 @@ export function PassengerProfilePage({
             ))}
           </div>
         )}
+      </div>
+
+      {/* Profile Settings — Language Selector */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-[#D99B00]">
+              <Languages className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-slate-900">
+                {tr(lang, 'Settings')}
+              </div>
+              <div className="text-xs text-slate-500">
+                {tr(lang, 'App Language')}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+            <button
+              type="button"
+              onClick={() => onChangeLang('am')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                lang === 'am'
+                  ? 'bg-[#FDB82B] text-[#2B1D00] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              አማርኛ
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeLang('en')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                lang === 'en'
+                  ? 'bg-[#FDB82B] text-[#2B1D00] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              English
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="flex flex-col items-center gap-3 pt-1">

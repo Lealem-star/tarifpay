@@ -5,11 +5,8 @@ import {
   CheckCircle2,
   Coins,
   IdCard,
-  Languages,
   RefreshCw,
-  Star,
   User,
-  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -51,7 +48,7 @@ interface PassengerAppProps {
   initialDriverCode: string | null;
   initialOrderId: string | null;
   initialPassenger: PassengerProfile | null;
-  onToggleLang: () => void;
+  onChangeLang: (lang: Lang) => void;
   onRequireLogin: (driverCode?: string | null) => void;
   onGoHome: () => void;
 }
@@ -61,7 +58,7 @@ export function PassengerApp({
   initialDriverCode,
   initialOrderId,
   initialPassenger,
-  onToggleLang,
+  onChangeLang,
   onRequireLogin,
   onGoHome,
 }: PassengerAppProps) {
@@ -219,22 +216,6 @@ export function PassengerApp({
     checkPendingOrderOnResume,
   ]);
 
-  async function handleNextStop() {
-    if (!lookup) return;
-    try {
-      await apiRequest('/passenger/next-stop', {
-        method: 'POST',
-        body: JSON.stringify({
-          driverCode: lookup.driver.driverCode,
-          seatNumber: selectedSeat ?? undefined,
-        }),
-      });
-      showToast('ጫፍ ወራጅ አለ sent to driver!', true);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not notify driver.');
-    }
-  }
-
   function handleOpenPay() {
     if (!lookup) return;
     if (!lookup.activeTrip) {
@@ -269,15 +250,6 @@ export function PassengerApp({
       onRequireLogin(null);
     }
   }
-
-  const subTitle =
-    page === 'join' || page === 'dashboard'
-      ? tr(lang, 'Join a Taxi')
-      : page === 'profile'
-        ? tr(lang, 'Passenger Profile')
-        : page === 'history'
-          ? tr(lang, 'Travel History')
-          : tr(lang, 'TarifPay Coin');
 
   return (
     <div className="min-h-screen bg-slate-200 sm:py-6">
@@ -320,39 +292,6 @@ export function PassengerApp({
             <span>Offline — Check mobile data to join a taxi or pay fare.</span>
           </div>
         )}
-
-        {/* Mini App Sub-Header */}
-        <div className="flex items-center justify-between px-4 py-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (page !== 'join') setPage('join');
-            }}
-            className="text-sm font-bold text-slate-900"
-          >
-            {page !== 'join' ? `◀ ${subTitle}` : subTitle}
-          </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleOpenProtectedPage('coins')}
-              className="flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-extrabold text-slate-900"
-            >
-              <Star className="h-4 w-4 fill-[#FDB82B] text-[#FDB82B]" />
-              <span>{passenger?.coinsBalance ?? 0}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="flex items-center gap-1 rounded-xl border border-[#FDB82B] bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
-            >
-              <Languages className="h-3.5 w-3.5" />
-              <span>{lang === 'en' ? 'EN' : 'አማ'}</span>
-            </button>
-          </div>
-        </div>
 
         {/* Toast Alert */}
         {toast && (
@@ -399,7 +338,7 @@ export function PassengerApp({
           )}
 
           {page === 'dashboard' && lookup && (
-            <div className="space-y-4 px-4">
+            <div className="space-y-4 px-4 pt-4">
               {/* Driver Card */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                 <div className="flex items-start justify-between">
@@ -442,28 +381,8 @@ export function PassengerApp({
                 onSelectSeat={setSelectedSeat}
               />
 
-              {/* Next-Stop Announcement Button */}
-              <button
-                type="button"
-                onClick={handleNextStop}
-                className="flex w-full items-center gap-3 rounded-2xl bg-[#E52D27] px-4 py-3 text-left text-white shadow-sm transition hover:bg-[#cf231e]"
-              >
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20">
-                  <Volume2 className="h-5 w-5" />
-                </span>
-                <div>
-                  <div className="text-sm font-extrabold">ጫፍ ወራጅ አለ</div>
-                  <div className="text-[11px] text-white/85">
-                    {tr(lang, 'Plays out loud on the driver’s phone')}
-                  </div>
-                </div>
-              </button>
-
-              {/* Pay Hint Pill + Pay Fare CTA */}
-              <div className="flex flex-col items-center gap-2 pt-1">
-                <span className="rounded-full bg-[#14733A] px-4 py-1 text-xs font-bold text-white shadow-xs">
-                  {tr(lang, 'Tap here to pay')}
-                </span>
+              {/* Pay Fare CTA */}
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={handleOpenPay}
@@ -491,6 +410,7 @@ export function PassengerApp({
                 setPassenger(res.passenger);
                 showToast('Profile updated', true);
               }}
+              onChangeLang={onChangeLang}
               onOpenCoins={() => setPage('coins')}
               onOpenHistory={() => setPage('history')}
               onLogout={handleLogout}

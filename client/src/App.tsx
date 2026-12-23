@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminApp } from './apps/AdminApp';
 import { PassengerApp } from './apps/PassengerApp';
+import { safeStorageGet, safeStorageSet } from './lib/api';
 import { navigateHash, parseHashRoute, type ParsedRoute } from './lib/router';
 import { isRunningInsideSuperApp } from './lib/telebirrBridge';
 import { DeleteAccountPage } from './pages/DeleteAccountPage';
@@ -29,8 +30,15 @@ function resolveInitialRoute(): ParsedRoute {
   return parsed;
 }
 
+const LANG_KEY = 'tarifpay_lang';
+
+function getInitialLang(): Lang {
+  const saved = safeStorageGet(LANG_KEY);
+  return saved === 'en' ? 'en' : 'am';
+}
+
 export function App() {
-  const [lang, setLang] = useState<Lang>('en');
+  const [lang, setLang] = useState<Lang>(getInitialLang);
   const [routeState, setRouteState] = useState<ParsedRoute>(resolveInitialRoute);
   const [authedPassenger, setAuthedPassenger] =
     useState<PassengerProfile | null>(null);
@@ -58,8 +66,17 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const changeLang = useCallback((next: Lang) => {
+    setLang(next);
+    safeStorageSet(LANG_KEY, next);
+  }, []);
+
   const toggleLang = useCallback(() => {
-    setLang((l) => (l === 'en' ? 'am' : 'en'));
+    setLang((l) => {
+      const next: Lang = l === 'en' ? 'am' : 'en';
+      safeStorageSet(LANG_KEY, next);
+      return next;
+    });
   }, []);
 
   const openPassengerApp = useCallback(() => {
@@ -104,7 +121,6 @@ export function App() {
     return (
       <PassengerLoginPage
         lang={lang}
-        pendingDriverCode={routeState.driverCode}
         onToggleLang={toggleLang}
         onGoHome={goHome}
         onAuthenticated={(passenger) => {
@@ -122,7 +138,7 @@ export function App() {
         initialDriverCode={routeState.driverCode}
         initialOrderId={routeState.merchOrderId}
         initialPassenger={authedPassenger}
-        onToggleLang={toggleLang}
+        onChangeLang={changeLang}
         onRequireLogin={(driverCode) => {
           navigateHash('login', { driver: driverCode ?? null });
         }}
