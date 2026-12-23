@@ -120,23 +120,24 @@ export function navigateHash(
   const query = qs.toString();
   const nextHash = `#/${routeSegment}${query ? `?${query}` : ''}`;
 
-  if (route === 'home' && window.location.search) {
-    const cleanSearch = new URLSearchParams(window.location.search);
-    if (cleanSearch.has('driver') || cleanSearch.has('driverCode')) {
-      cleanSearch.delete('driver');
-      cleanSearch.delete('driverCode');
-      const remaining = cleanSearch.toString();
-      const nextUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${nextHash}`;
-      window.history.replaceState(null, '', nextUrl);
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
-      return;
+  const cleanPath = window.location.pathname.replace(/\/{2,}/g, '/') || '/';
+  const cleanSearch = new URLSearchParams(window.location.search);
+  let searchChanged = false;
+  for (const key of ['driver', 'driverCode', 'merchOrderId', 'orderId']) {
+    if (cleanSearch.has(key)) {
+      cleanSearch.delete(key);
+      searchChanged = true;
     }
   }
+  const remainingQuery = cleanSearch.toString();
+  const base = `${cleanPath}${remainingQuery ? `?${remainingQuery}` : ''}`;
 
-  if (replace) {
-    const base = `${window.location.pathname}${window.location.search}`;
-    window.history.replaceState(null, '', `${base}${nextHash}`);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  if (replace || searchChanged) {
+    const nextUrl = `${base}${nextHash}`;
+    if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
   } else if (window.location.hash !== nextHash) {
     window.location.hash = nextHash;
   }

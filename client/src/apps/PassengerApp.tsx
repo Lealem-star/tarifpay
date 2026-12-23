@@ -56,6 +56,7 @@ interface PassengerAppProps {
   initialPassenger: PassengerProfile | null;
   onChangeLang: (lang: Lang) => void;
   onRequireLogin: (driverCode?: string | null) => void;
+  onLeaveTrip: () => void;
   onGoHome: () => void;
 }
 
@@ -66,6 +67,7 @@ export function PassengerApp({
   initialPassenger,
   onChangeLang,
   onRequireLogin,
+  onLeaveTrip,
   onGoHome,
 }: PassengerAppProps) {
   const [page, setPage] = useState<MiniPage>(
@@ -277,17 +279,30 @@ export function PassengerApp({
     }
   }
 
+  function handleLeaveTrip() {
+    setLookup(null);
+    setSelectedSeats([]);
+    setRetryDriverCode(null);
+    setPage('join');
+    onLeaveTrip();
+  }
+
   return (
-    <div className="min-h-screen bg-slate-200 sm:py-6">
-      <div className="relative mx-auto flex min-h-screen max-w-[430px] flex-col overflow-hidden bg-[#F5F8FB] shadow-2xl sm:min-h-[840px] sm:rounded-3xl sm:border sm:border-slate-200">
+    <div className="h-dvh overflow-hidden bg-slate-200 sm:flex sm:items-center sm:justify-center sm:py-4">
+      <div className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-[#F5F8FB] shadow-2xl sm:h-[min(840px,calc(100dvh-2rem))] sm:rounded-3xl sm:border sm:border-slate-200">
         {/* Top Bar */}
-        <div className="safe-top flex items-center justify-between border-b border-slate-200 bg-white px-4 pb-3">
+        <div className="safe-top flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 pb-3">
           <button
             type="button"
             onClick={() => {
               if (page === 'history') setPage('profile');
-              else if (page !== 'join') setPage('join');
-              else onGoHome();
+              else if (page === 'coins' || page === 'profile') {
+                setPage(lookup ? 'dashboard' : 'join');
+              } else if (page !== 'join') {
+                handleLeaveTrip();
+              } else {
+                onGoHome();
+              }
             }}
             className="flex items-center gap-2 text-base font-bold text-slate-900"
           >
@@ -297,9 +312,8 @@ export function PassengerApp({
           <button
             type="button"
             onClick={() => {
-              if (lookup) {
-                setLookup(null);
-                setPage('join');
+              if (lookup || page === 'connecting') {
+                handleLeaveTrip();
               } else {
                 onGoHome();
               }
@@ -313,7 +327,7 @@ export function PassengerApp({
 
         {/* Offline Banner */}
         {isOffline && (
-          <div className="flex items-center gap-2 bg-rose-600 px-4 py-2 text-xs font-bold text-white">
+          <div className="flex shrink-0 items-center gap-2 bg-rose-600 px-4 py-2 text-xs font-bold text-white">
             <WifiOff className="h-4 w-4 shrink-0" />
             <span>Offline — Check mobile data to join a taxi or pay fare.</span>
           </div>
@@ -340,137 +354,73 @@ export function PassengerApp({
         )}
 
         {/* Main Content */}
-        <main className="flex-1 overflow-y-auto pb-4">
-          {page === 'connecting' && (
-            <div className="p-4">
-              <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-                {loading || !retryDriverCode ? (
-                  <>
-                    <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-amber-200 border-t-[#FDB82B]" />
-                    <h2 className="mt-4 text-base font-bold text-slate-900">
-                      {tr(lang, 'Connecting to driver')} {initialDriverCode}
-                    </h2>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {tr(lang, 'Loading live seat map...')}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
-                    <h2 className="mt-3 text-base font-bold text-slate-900">
-                      {tr(lang, 'Could not load driver')} {retryDriverCode}
-                    </h2>
-                    <div className="mt-4 space-y-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void joinDriver(retryDriverCode, true)}
-                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FDB82B] py-3 text-sm font-extrabold text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]"
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                        {tr(lang, 'Retry Connection')} ({retryDriverCode})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRetryDriverCode(null);
-                          setPage('join');
-                        }}
-                        className="w-full rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                      >
-                        {tr(lang, 'Enter a different Driver ID')}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          {page === 'join' && (
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {page === 'dashboard' && lookup ? (
             <>
-              <JoinTaxiPage
-                lang={lang}
-                onJoinDriver={joinDriver}
-                loading={loading}
-              />
-              {retryDriverCode && !loading && (
-                <div className="px-4">
-                  <button
-                    type="button"
-                    onClick={() => void joinDriver(retryDriverCode)}
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-900"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    {tr(lang, 'Retry Connection')} ({retryDriverCode})
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {page === 'dashboard' && lookup && (
-            <div className="space-y-4 px-4 pt-4">
-              {/* Driver Card */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-400">
-                      {tr(lang, 'Profile')}
+              {/* Static Driver Info Header */}
+              <div className="shrink-0 px-4 pt-3 pb-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        {tr(lang, 'Profile')}
+                      </div>
+                      <div className="truncate text-base font-bold text-slate-900">
+                        {lookup.driver.fullName} ({lookup.driver.carModel})
+                      </div>
                     </div>
-                    <div className="text-base font-bold text-slate-900">
-                      {lookup.driver.fullName} ({lookup.driver.carModel})
-                    </div>
+                    <button
+                      type="button"
+                      onClick={handleLeaveTrip}
+                      className="shrink-0 text-xs font-bold text-rose-600"
+                    >
+                      [→ {tr(lang, 'Leave Trip')}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLookup(null);
-                      setPage('join');
-                    }}
-                    className="text-xs font-bold text-rose-600"
-                  >
-                    [→ {tr(lang, 'Leave Trip')}
-                  </button>
-                </div>
-                <div className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-slate-500">
-                  <IdCard className="h-4 w-4 text-slate-400" />
-                  <span>
-                    {tr(lang, 'Driver ID')} {lookup.driver.driverCode} ·{' '}
-                    {lookup.driver.plateNumber}
-                  </span>
+                  <div className="mt-2 flex items-center gap-2 text-xs font-semibold text-slate-500">
+                    <IdCard className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="truncate">
+                      {tr(lang, 'Driver ID')} {lookup.driver.driverCode} ·{' '}
+                      {lookup.driver.plateNumber}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Seat Map */}
-              <VehicleSeatSelector
-                carModel={lookup.driver.carModel}
-                seats={
-                  lookup.activeTrip?.seats ??
-                  Array.from({ length: lookup.driver.seatCount }, () => false)
-                }
-                selectedSeats={selectedSeats}
-                onToggleSeat={handleToggleSeat}
-              />
-
-              {selectedSeats.length > 0 && (
-                <div className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs font-bold text-amber-950">
-                  <span>
-                    {lang === 'am'
-                      ? `የተመረጡ መቀመጫዎች (${selectedSeats.length}): ${selectedSeats.join(', ')}`
-                      : `Selected Seats (${selectedSeats.length}): ${selectedSeats.join(', ')}`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSeats([])}
-                    className="text-rose-600 underline underline-offset-2"
-                  >
-                    {lang === 'am' ? 'አጽዳ' : 'Clear'}
-                  </button>
+              {/* Scrollable Vehicle Seats Only */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+                <div className="flex min-h-full items-center justify-center py-1">
+                  <VehicleSeatSelector
+                    carModel={lookup.driver.carModel}
+                    seats={
+                      lookup.activeTrip?.seats ??
+                      Array.from({ length: lookup.driver.seatCount }, () => false)
+                    }
+                    selectedSeats={selectedSeats}
+                    onToggleSeat={handleToggleSeat}
+                  />
                 </div>
-              )}
+              </div>
 
-              {/* Pay Fare CTA */}
-              <div className="pt-1">
+              {/* Static Pay Fare Bar docked above Bottom Nav */}
+              <div className="shrink-0 space-y-2 border-t border-slate-200/80 bg-white/95 px-4 pt-2.5 pb-2.5 backdrop-blur-xs">
+                {selectedSeats.length > 0 && (
+                  <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2 text-xs font-bold text-amber-950">
+                    <span>
+                      {lang === 'am'
+                        ? `የተመረጡ መቀመጫዎች (${selectedSeats.length}): ${selectedSeats.join(', ')}`
+                        : `Selected Seats (${selectedSeats.length}): ${selectedSeats.join(', ')}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeats([])}
+                      className="text-rose-600 underline underline-offset-2"
+                    >
+                      {lang === 'am' ? 'አጽዳ' : 'Clear'}
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={handleOpenPay}
@@ -479,53 +429,119 @@ export function PassengerApp({
                   {tr(lang, 'Pay Fare')}
                 </button>
               </div>
+            </>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+              {page === 'connecting' && (
+                <div className="p-4">
+                  <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+                    {loading || !retryDriverCode ? (
+                      <>
+                        <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-amber-200 border-t-[#FDB82B]" />
+                        <h2 className="mt-4 text-base font-bold text-slate-900">
+                          {tr(lang, 'Connecting to driver')} {initialDriverCode}
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {tr(lang, 'Loading live seat map...')}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
+                        <h2 className="mt-3 text-base font-bold text-slate-900">
+                          {tr(lang, 'Could not load driver')} {retryDriverCode}
+                        </h2>
+                        <div className="mt-4 space-y-2.5">
+                          <button
+                            type="button"
+                            onClick={() => void joinDriver(retryDriverCode, true)}
+                            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FDB82B] py-3 text-sm font-extrabold text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]"
+                          >
+                            <RefreshCw className="h-4 w-4" />
+                            {tr(lang, 'Retry Connection')} ({retryDriverCode})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleLeaveTrip}
+                            className="w-full rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                          >
+                            {tr(lang, 'Enter a different Driver ID')}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {page === 'join' && (
+                <>
+                  <JoinTaxiPage
+                    lang={lang}
+                    onJoinDriver={joinDriver}
+                    loading={loading}
+                  />
+                  {retryDriverCode && !loading && (
+                    <div className="px-4">
+                      <button
+                        type="button"
+                        onClick={() => void joinDriver(retryDriverCode)}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-900"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {tr(lang, 'Retry Connection')} ({retryDriverCode})
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {page === 'profile' && passenger && (
+                <PassengerProfilePage
+                  lang={lang}
+                  passenger={passenger}
+                  travels={travels}
+                  onUpdateName={async (fullName) => {
+                    const res = await apiRequest<{ passenger: PassengerProfile }>(
+                      '/passenger/me',
+                      {
+                        method: 'PATCH',
+                        body: JSON.stringify({ fullName }),
+                      },
+                    );
+                    setPassenger(res.passenger);
+                    showToast('Profile updated', true);
+                  }}
+                  onChangeLang={onChangeLang}
+                  onOpenCoins={() => setPage('coins')}
+                  onOpenHistory={() => setPage('history')}
+                  onLogout={handleLogout}
+                />
+              )}
+
+              {page === 'history' && passenger && (
+                <TravelHistoryPage
+                  lang={lang}
+                  passenger={passenger}
+                  travels={travels}
+                />
+              )}
+
+              {page === 'coins' && passenger && (
+                <TarifPayCoinPage
+                  lang={lang}
+                  passenger={passenger}
+                  travels={travels}
+                />
+              )}
             </div>
-          )}
-
-          {page === 'profile' && passenger && (
-            <PassengerProfilePage
-              lang={lang}
-              passenger={passenger}
-              travels={travels}
-              onUpdateName={async (fullName) => {
-                const res = await apiRequest<{ passenger: PassengerProfile }>(
-                  '/passenger/me',
-                  {
-                    method: 'PATCH',
-                    body: JSON.stringify({ fullName }),
-                  },
-                );
-                setPassenger(res.passenger);
-                showToast('Profile updated', true);
-              }}
-              onChangeLang={onChangeLang}
-              onOpenCoins={() => setPage('coins')}
-              onOpenHistory={() => setPage('history')}
-              onLogout={handleLogout}
-            />
-          )}
-
-          {page === 'history' && passenger && (
-            <TravelHistoryPage
-              lang={lang}
-              passenger={passenger}
-              travels={travels}
-            />
-          )}
-
-          {page === 'coins' && passenger && (
-            <TarifPayCoinPage
-              lang={lang}
-              passenger={passenger}
-              travels={travels}
-            />
           )}
         </main>
 
         {/* Bottom Navigation Bar */}
         <nav
           aria-label="Passenger navigation"
-          className="safe-bottom sticky bottom-0 z-20 grid grid-cols-3 border-t border-slate-200 bg-white/95 px-2 pt-2 backdrop-blur-md"
+          className="safe-bottom z-20 grid shrink-0 grid-cols-3 border-t border-slate-200 bg-white/95 px-2 pt-2 backdrop-blur-md"
         >
           <button
             type="button"

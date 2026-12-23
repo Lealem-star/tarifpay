@@ -44,9 +44,17 @@ export function App() {
     useState<PassengerProfile | null>(null);
 
   useEffect(() => {
-    // Keep `/` and `#/home` rendering the same home page; only redirect if resolved to login/app
+    // Keep `/` and `#/home` rendering the same home page; promote any `?driver=` search
+    // parameter cleanly into the hash (`#/app?driver=...`) so it is never duplicated.
     const current = parseHashRoute();
-    if (routeState.route !== current.route) {
+    const searchParams = new URLSearchParams(window.location.search);
+    const hasSearchRouteParams =
+      searchParams.has('driver') ||
+      searchParams.has('driverCode') ||
+      searchParams.has('merchOrderId') ||
+      searchParams.has('orderId');
+
+    if (routeState.route !== current.route || hasSearchRouteParams) {
       navigateHash(
         routeState.route,
         {
@@ -141,6 +149,9 @@ export function App() {
         onChangeLang={changeLang}
         onRequireLogin={(driverCode) => {
           navigateHash('login', { driver: driverCode ?? null });
+        }}
+        onLeaveTrip={() => {
+          navigateHash('app');
         }}
         onGoHome={goHome}
       />
