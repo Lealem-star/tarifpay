@@ -4,6 +4,7 @@ import {
   Phone,
   RefreshCw,
   ShieldCheck,
+  User,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -29,7 +30,8 @@ interface PaymentSheetProps {
   open: boolean;
   lang: Lang;
   lookup: DriverLookupResponse;
-  selectedSeat: number | null;
+  selectedSeats: number[];
+  initialFullName?: string | null;
   initialPhone?: string | null;
   onClose: () => void;
   onPaid: (coinsEarned: number) => void;
@@ -40,7 +42,8 @@ export function PaymentSheet({
   open,
   lang,
   lookup,
-  selectedSeat,
+  selectedSeats,
+  initialFullName,
   initialPhone,
   onClose,
   onPaid,
@@ -52,6 +55,7 @@ export function PaymentSheet({
 
   const [selectedStopId, setSelectedStopId] = useState<string>('');
   const [customAmount, setCustomAmount] = useState<string>(String(defaultFare));
+  const [fullName, setFullName] = useState<string>(initialFullName ?? '');
   const [phone, setPhone] = useState<string>(initialPhone ?? '');
   const [activeOrder, setActiveOrder] = useState<PreOrderResponse | null>(null);
   const [phase, setPhase] = useState<
@@ -61,6 +65,12 @@ export function PaymentSheet({
   const [verifyingText, setVerifyingText] = useState('');
 
   const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (initialFullName && !fullName) {
+      setFullName(initialFullName);
+    }
+  }, [initialFullName, fullName]);
 
   useEffect(() => {
     if (initialPhone && !phone) {
@@ -105,14 +115,17 @@ export function PaymentSheet({
   if (!open) return null;
 
   const activeStop = stops.find((s) => s.id === selectedStopId);
-  const computedAmount = activeStop
+  const seatCountMultiplier = Math.max(1, selectedSeats.length);
+  const unitAmount = activeStop
     ? activeStop.fare
     : isBasic
       ? Number(customAmount) || 0
       : defaultFare;
+  const computedAmount = Number((unitAmount * seatCountMultiplier).toFixed(2));
 
   const cleanPhone = phone.replace(/\D/g, '').replace(/^(251|0)/, '');
   const isPhoneValid = /^[97]\d{8}$/.test(cleanPhone);
+  const isNameValid = fullName.trim().length >= 2;
 
   async function reconcileOrder(merchOrderId: string, poll = true) {
     setBusy(true);
@@ -158,8 +171,20 @@ export function PaymentSheet({
       onError('Enter an amount above 0.');
       return;
     }
+    if (!isNameValid) {
+      onError(
+        lang === 'am'
+          ? 'ሙሉ ስምዎን ያስገቡ።'
+          : 'Enter your full name to register and pay.',
+      );
+      return;
+    }
     if (!isPhoneValid) {
-      onError('Enter your phone number (09xxxxxxxx or 07xxxxxxxx) to pay with AddisPay.');
+      onError(
+        lang === 'am'
+          ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ (09xxxxxxxx ወይም 07xxxxxxxx)።'
+          : 'Enter your phone number (09xxxxxxxx or 07xxxxxxxx) to pay with AddisPay.',
+      );
       return;
     }
 
@@ -176,15 +201,19 @@ export function PaymentSheet({
       const order =
         activeOrder &&
         activeOrder.amount === computedAmount &&
-        activeOrder.seatNumber === (selectedSeat ?? null)
+        JSON.stringify(activeOrder.seatNumbers ?? []) ===
+          JSON.stringify(selectedSeats)
           ? activeOrder
           : await apiRequest<PreOrderResponse>('/addispay/pre-order', {
               method: 'POST',
               body: JSON.stringify({
                 driverCode: lookup.driver.driverCode,
-                seatNumber: selectedSeat ?? undefined,
+                seatNumber: selectedSeats[0] ?? undefined,
+                seatNumbers:
+                  selectedSeats.length > 0 ? selectedSeats : undefined,
                 stopId: selectedStopId || undefined,
                 amount: isBasic && !selectedStopId ? computedAmount : undefined,
+                fullName: fullName.trim(),
                 phone: cleanPhone,
                 redirectUrl: returnUrl,
               }),
@@ -264,9 +293,11 @@ export function PaymentSheet({
               <div className="mt-2 inline-block rounded-xl bg-[#0F172A] px-3.5 py-1.5 font-display text-lg font-extrabold tracking-wider text-white">
                 {spaceCode(lookup.driver.driverCode)}
               </div>
-              {selectedSeat !== null && (
+              {selectedSeats.length > 0 && (
                 <div className="mt-2 text-xs font-bold text-[#2B1D00]/80">
-                  {tr(lang, 'Seat')}: {selectedSeat}
+                  {selectedSeats.length > 1
+                    ? `${lang === 'am' ? 'መቀመጫዎች' : 'Seats'}: ${selectedSeats.join(', ')}`
+                    : `${tr(lang, 'Seat')}: ${selectedSeats[0]}`}
                 </div>
               )}
             </div>
@@ -343,6 +374,32 @@ export function PaymentSheet({
                       {formatEtb(computedAmount)}
                     </span>
                   )}
+                </div>
+                {selectedSeats.length > 1 && (
+                  <div className="mt-1.5 text-xs font-semibold text-amber-800">
+                    {seatCountMultiplier} {lang === 'am' ? 'መቀመጫዎች' : 'seats'} ×{' '}
+                    {formatEtb(unitAmount)} ETB ={' '}
+                    <span className="font-extrabold">
+                      {formatEtb(computedAmount)} ETB
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold tracking-wide text-slate-500 uppercase">
+                  {lang === 'am' ? 'ሙሉ ስም' : 'FULL NAME'}
+                </label>
+                <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3 focus-within:border-[#FDB82B] focus-within:bg-white">
+                  <User className="h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    autoComplete="name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder={lang === 'am' ? 'ሙሉ ስምዎን ያስገቡ' : 'Enter your full name'}
+                    className="w-full bg-transparent text-base font-bold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
+                  />
                 </div>
               </div>
 

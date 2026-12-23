@@ -10,7 +10,12 @@ import {
   isAddisPayLiveConfigured,
 } from '../services/addispay.service';
 import { settlePaymentOrder } from '../services/paymentSettlement.service';
-import { normalizePhone, parseSeatsJson } from '../utils/driverSerializer';
+import {
+  decodeOrderSeatsAndStop,
+  encodeOrderSeatsAndStop,
+  normalizePhone,
+  parseSeatsJson,
+} from '../utils/driverSerializer';
 
 export const addispayRouter = Router();
 
@@ -24,6 +29,7 @@ const passengerPhoneSchema = z
 const preOrderSchema = z.object({
   driverCode: z.string().trim().min(4),
   seatNumber: z.coerce.number().int().min(1).max(40).optional(),
+  seatNumbers: z.array(z.coerce.number().int().min(1).max(40)).max(40).optional(),
   amount: z.coerce.number().positive('Enter an amount above 0.').optional(),
   stopId: z.string().trim().optional(),
   phone: passengerPhoneSchema.optional(),
@@ -64,19 +70,28 @@ addispayRouter.post(
       throw new HttpError(400, 'Driver has no active trip right now.');
     }
 
+    const selectedSeats = Array.from(
+      new Set([
+        ...(input.seatNumbers ?? []),
+        ...(input.seatNumber !== undefined ? [input.seatNumber] : []),
+      ]),
+    ).sort((a, b) => a - b);
+
     const seats = parseSeatsJson(active.seatsJson, active.seatCount);
-    if (input.seatNumber !== undefined) {
-      if (input.seatNumber > active.seatCount) {
-        throw new HttpError(
-          400,
-          `Seat ${input.seatNumber} is out of range for ${driver.carModel} (${active.seatCount} seats).`,
-        );
-      }
-      if (seats[input.seatNumber - 1]) {
-        throw new HttpError(409, `Seat ${input.seatNumber} is already paid.`);
+    if (selectedSeats.length > 0) {
+      for (const seatNum of selectedSeats) {
+        if (seatNum > active.seatCount) {
+          throw new HttpError(
+            400,
+            `Seat ${seatNum} is out of range for ${driver.carModel} (${active.seatCount} seats).`,
+          );
+        }
+        if (seats[seatNum - 1]) {
+          throw new HttpError(409, `Seat ${seatNum} is already paid.`);
+        }
       }
     } else if (driver.paymentMode === 'ADVANCED') {
-      throw new HttpError(400, 'Please select a seat number.');
+      throw new HttpError(400, 'Please select at least one seat.');
     }
 
     let passengerId = req.passengerId ?? null;
@@ -98,12 +113,21 @@ addispayRouter.post(
           OR: [{ telebirrOpenId: webOpenId }, { phone: input.phone }],
         },
       });
+
+      const cleanName = input.fullName?.trim();
+      if (!existingPassenger && (!cleanName || cleanName.length < 2)) {
+        throw new HttpError(
+          400,
+          'Enter your full name and phone number to continue.',
+        );
+      }
+
       const upserted = existingPassenger
         ? await prisma.passenger.update({
             where: { id: existingPassenger.id },
             data: {
-              ...(input.fullName?.trim()
-                ? { fullName: input.fullName.trim() }
+              ...(cleanName && cleanName.length >= 2
+                ? { fullName: cleanName }
                 : {}),
               phone: input.phone,
             },
@@ -111,7 +135,7 @@ addispayRouter.post(
         : await prisma.passenger.create({
             data: {
               telebirrOpenId: webOpenId,
-              fullName: input.fullName?.trim() || 'TarifPay Passenger',
+              fullName: cleanName!,
               phone: input.phone,
             },
           });
@@ -129,6 +153,7 @@ addispayRouter.post(
       };
     }
 
+    const seatMultiplier = Math.max(1, selectedSeats.length);
     let fareAmount = input.amount;
     if (fareAmount === undefined) {
       const routeId = active.routeId ?? driver.activeRouteId;
@@ -138,19 +163,31 @@ addispayRouter.post(
             include: { stops: true },
           })
         : null;
+      let unitFare: number;
       if (input.stopId && route) {
         const stop = route.stops.find((s) => s.id === input.stopId);
         if (!stop) throw new HttpError(404, 'Selected stop not found.');
-        fareAmount = Number(stop.fare);
+        unitFare = Number(stop.fare);
       } else {
-        fareAmount = route ? Number(route.fare) : 50;
+        unitFare = route ? Number(route.fare) : 50;
       }
+      fareAmount = Number((unitFare * seatMultiplier).toFixed(2));
     }
+
+    const { seatNumber: storedSeatNumber, encodedStopId } =
+      encodeOrderSeatsAndStop(selectedSeats, input.stopId);
+
+    const seatLabel =
+      selectedSeats.length > 1
+        ? ` Seats ${selectedSeats.join(',')}`
+        : selectedSeats.length === 1
+          ? ` Seat ${selectedSeats[0]}`
+          : '';
 
     const merchOrderId = `AP${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const created = await createAddisPayOrder({
       txRef: merchOrderId,
-      title: `TarifPay ${driver.fullName}${input.seatNumber ? ` Seat ${input.seatNumber}` : ''}`,
+      title: `TarifPay ${driver.fullName}${seatLabel}`,
       amount: fareAmount,
       phone: input.phone ?? '911000000',
       fullName: input.fullName,
@@ -164,8 +201,8 @@ addispayRouter.post(
         driverId: driver.id,
         tripId: active.id,
         passengerId,
-        seatNumber: input.seatNumber ?? null,
-        stopId: input.stopId ?? null,
+        seatNumber: storedSeatNumber,
+        stopId: encodedStopId,
         amount: fareAmount,
         status: 'PENDING',
       },
@@ -179,6 +216,7 @@ addispayRouter.post(
       checkoutUrl: created.checkoutUrl,
       amount: fareAmount,
       seatNumber: order.seatNumber,
+      seatNumbers: selectedSeats,
       ...(issuedToken ? { token: issuedToken } : {}),
       ...(passengerRecord ? { passenger: passengerRecord } : {}),
       driver: {
@@ -300,6 +338,7 @@ addispayRouter.get(
         status: true,
         amount: true,
         seatNumber: true,
+        stopId: true,
         passengerId: true,
         paidAt: true,
         createdAt: true,
@@ -310,12 +349,22 @@ addispayRouter.get(
       throw new HttpError(404, 'Payment order not found.');
     }
 
+    const { seatNumbers } = decodeOrderSeatsAndStop(
+      order.seatNumber,
+      order.stopId,
+    );
+    const coinsEarned =
+      order.status === 'PAID' && order.passengerId
+        ? 10 * Math.max(1, seatNumbers.length)
+        : 0;
+
     res.json({
       merchOrderId: order.merchOrderId,
       status: order.status,
       amount: Number(order.amount),
       seatNumber: order.seatNumber,
-      coinsEarned: order.status === 'PAID' && order.passengerId ? 10 : 0,
+      seatNumbers,
+      coinsEarned,
       paidAt: order.paidAt ? order.paidAt.toISOString() : null,
       createdAt: order.createdAt.toISOString(),
     });

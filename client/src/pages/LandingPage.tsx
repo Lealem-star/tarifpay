@@ -394,8 +394,8 @@ export function LandingPage({
               },
               {
                 step: '03',
-                title: 'Enter phone & pay with AddisPay',
-                desc: 'Type your phone number right inside checkout, complete payment via AddisPay, and the driver hears instant spoken confirmation.',
+                title: 'Register & pay with AddisPay',
+                desc: 'Enter your full name and phone number right at checkout, complete payment via AddisPay, and the driver hears instant spoken confirmation.',
               },
             ].map((item) => (
               <div

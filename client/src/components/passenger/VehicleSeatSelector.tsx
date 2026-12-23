@@ -3,16 +3,16 @@ import { Check } from 'lucide-react';
 interface VehicleSeatSelectorProps {
   carModel: string;
   seats: boolean[];
-  selectedSeat: number | null;
-  onSelectSeat: (seatNumber: number) => void;
+  selectedSeats: number[];
+  onToggleSeat: (seatNumber: number) => void;
   disabled?: boolean;
 }
 
 export function VehicleSeatSelector({
   carModel,
   seats,
-  selectedSeat,
-  onSelectSeat,
+  selectedSeats,
+  onToggleSeat,
   disabled = false,
 }: VehicleSeatSelectorProps) {
   const normalized = carModel.trim().toLowerCase();
@@ -34,9 +34,9 @@ export function VehicleSeatSelector({
                   key={num}
                   num={num}
                   paid={Boolean(seats[num - 1])}
-                  selected={selectedSeat === num}
+                  selected={selectedSeats.includes(num)}
                   disabled={disabled}
-                  onSelect={() => onSelectSeat(num)}
+                  onSelect={() => onToggleSeat(num)}
                   compact
                 />
               ))}
@@ -61,18 +61,18 @@ export function VehicleSeatSelector({
               <SeatButton
                 num={1}
                 paid={Boolean(seats[0])}
-                selected={selectedSeat === 1}
+                selected={selectedSeats.includes(1)}
                 disabled={disabled}
-                onSelect={() => onSelectSeat(1)}
+                onSelect={() => onToggleSeat(1)}
               />
               {[2, 3, 4, 5].map((num) => (
                 <SeatButton
                   key={num}
                   num={num}
                   paid={Boolean(seats[num - 1])}
-                  selected={selectedSeat === num}
+                  selected={selectedSeats.includes(num)}
                   disabled={disabled}
-                  onSelect={() => onSelectSeat(num)}
+                  onSelect={() => onToggleSeat(num)}
                 />
               ))}
             </div>
@@ -92,9 +92,9 @@ export function VehicleSeatSelector({
             <SeatButton
               num={1}
               paid={Boolean(seats[0])}
-              selected={selectedSeat === 1}
+              selected={selectedSeats.includes(1)}
               disabled={disabled}
-              onSelect={() => onSelectSeat(1)}
+              onSelect={() => onToggleSeat(1)}
               compact
             />
           )}
@@ -107,9 +107,9 @@ export function VehicleSeatSelector({
                 key={num}
                 num={num}
                 paid={Boolean(seats[num - 1])}
-                selected={selectedSeat === num}
+                selected={selectedSeats.includes(num)}
                 disabled={disabled}
-                onSelect={() => onSelectSeat(num)}
+                onSelect={() => onToggleSeat(num)}
                 compact
               />
             );

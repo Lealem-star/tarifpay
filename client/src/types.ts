@@ -78,6 +78,7 @@ export interface PreOrderResponse {
   checkoutUrl: string | null;
   amount: number;
   seatNumber: number | null;
+  seatNumbers?: number[];
   token?: string;
   passenger?: PassengerProfile;
   driver: {

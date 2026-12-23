@@ -2,6 +2,7 @@ import { prisma } from '../lib/prisma';
 import { HttpError } from '../middleware/error';
 import { emitDriverEvent } from './driverEvents.service';
 import {
+  decodeOrderSeatsAndStop,
   parseSeatsJson,
   serializeDriver,
   serializeTransaction,
@@ -44,19 +45,25 @@ export async function settlePaymentOrder(
       }
 
       const seats = parseSeatsJson(active.seatsJson, active.seatCount);
-      if (order.seatNumber !== null) {
-        const idx = order.seatNumber - 1;
+      const { seatNumbers } = decodeOrderSeatsAndStop(
+        order.seatNumber,
+        order.stopId,
+      );
+
+      for (const sNum of seatNumbers) {
+        const idx = sNum - 1;
         if (idx < 0 || idx >= active.seatCount) {
           throw new HttpError(400, 'Invalid seat number on payment order.');
         }
         if (seats[idx]) {
-          throw new HttpError(409, `Seat ${order.seatNumber} was already paid.`);
+          throw new HttpError(409, `Seat ${sNum} was already paid.`);
         }
         seats[idx] = true;
       }
 
+      const riderIncrement = Math.max(1, seatNumbers.length);
       const amount = Number(order.amount);
-      const coinsEarned = 10;
+      const coinsEarned = 10 * riderIncrement;
 
       const [, updatedTrip, transaction, updatedPassenger, updatedDriver] =
         await Promise.all([
@@ -73,7 +80,7 @@ export async function settlePaymentOrder(
             data: {
               seatsJson: JSON.stringify(seats),
               totalPaid: { increment: amount },
-              ridersCount: { increment: 1 },
+              ridersCount: { increment: riderIncrement },
             },
           }),
           tx.transaction.create({
@@ -105,7 +112,7 @@ export async function settlePaymentOrder(
             data: {
               balance: { increment: amount },
               totalIncome: { increment: amount },
-              totalPassengers: { increment: 1 },
+              totalPassengers: { increment: riderIncrement },
             },
           }),
         ]);

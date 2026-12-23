@@ -1,4 +1,3 @@
-import { OtpPurpose } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -7,11 +6,6 @@ import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
 import { recordAuditLog } from '../services/auditLog.service';
 import { emitDriverEvent } from '../services/driverEvents.service';
-import {
-  exposeDevOtp,
-  issueOtp,
-  verifyLatestOtp,
-} from '../services/otp.service';
 import {
   getSeatCountForCarModel,
   normalizePhone,
@@ -31,25 +25,14 @@ const passengerPhoneSchema = z
     message: 'Enter a valid phone number: 9 digits starting with 9 or 7.',
   });
 
-const sendPassengerOtpSchema = z.object({
-  fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
+const passengerLoginSchema = z.object({
   phone: passengerPhoneSchema,
-});
-
-const verifyPassengerOtpSchema = z.object({
-  fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
-  phone: passengerPhoneSchema,
-  code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.'),
 });
 
 const deleteAccountRequestSchema = z.object({
   phone: passengerPhoneSchema,
   reason: z.string().trim().max(500).optional(),
 });
-
-function passengerOtpStorageKey(phone: string): string {
-  return `p:${phone}`;
-}
 
 function cleanDriverCode(raw: string): string {
   return raw.trim().replace(/^(?:TP|LK)-/i, '').replace(/\s+/g, '');
@@ -69,71 +52,34 @@ const nextStopSchema = z.object({
 });
 
 /**
- * Sends a 6-digit OTP to a passenger's Ethiopian mobile number (Web / QR scan login).
+ * Phone-only login for passengers who already registered during a previous fare payment.
  */
 passengerRouter.post(
-  '/auth/send-otp',
+  '/auth/login',
   authRateLimiter,
   asyncHandler(async (req, res) => {
-    const input = sendPassengerOtpSchema.parse(req.body);
-    const otp = await issueOtp(
-      input.phone,
-      OtpPurpose.SIGNUP,
-      passengerOtpStorageKey(input.phone),
-    );
-
-    res.json({
-      ok: true,
-      message: 'Verification code sent.',
-      phone: input.phone,
-      ...(exposeDevOtp ? { devOtp: otp } : {}),
-    });
-  }),
-);
-
-/**
- * Verifies the passenger's 6-digit OTP and returns a passenger JWT session.
- */
-passengerRouter.post(
-  '/auth/verify-otp',
-  authRateLimiter,
-  asyncHandler(async (req, res) => {
-    const input = verifyPassengerOtpSchema.parse(req.body);
-    await verifyLatestOtp(
-      passengerOtpStorageKey(input.phone),
-      OtpPurpose.SIGNUP,
-      input.code,
-    );
-
+    const input = passengerLoginSchema.parse(req.body);
     const webOpenId = `web_${input.phone}`;
-    const existing = await prisma.passenger.findFirst({
+
+    const passenger = await prisma.passenger.findFirst({
       where: {
-        OR: [{ telebirrOpenId: webOpenId }, { phone: input.phone }],
+        OR: [{ phone: input.phone }, { telebirrOpenId: webOpenId }],
       },
     });
 
-    const passenger = existing
-      ? await prisma.passenger.update({
-          where: { id: existing.id },
-          data: {
-            fullName: input.fullName,
-            phone: input.phone,
-          },
-        })
-      : await prisma.passenger.create({
-          data: {
-            telebirrOpenId: webOpenId,
-            fullName: input.fullName,
-            phone: input.phone,
-          },
-        });
+    if (!passenger) {
+      throw new HttpError(
+        404,
+        'No passenger account found for this phone number. Scan a driver QR and pay a fare to register automatically.',
+      );
+    }
 
     const token = signPassengerToken(passenger.id);
 
     recordAuditLog({
       actorType: 'PASSENGER',
       actorId: passenger.id,
-      action: 'PASSENGER_OTP_LOGIN',
+      action: 'PASSENGER_PHONE_LOGIN',
       status: 'SUCCESS',
       req,
     });

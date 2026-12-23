@@ -10,7 +10,7 @@ Full-stack **TarifPay** platform:
   - `src/routes/wallet.routes.ts` — `/api/v1/wallet` (`GET /`, `withdraw`)
   - `src/routes/addispay.routes.ts` — `/api/v1/addispay` (`pre-order`, `notify`, `orders/:merchOrderId`, `sandbox-confirm`)
   - `src/routes/telebirr.routes.ts` — `/api/v1/telebirr` (`auth`, `pre-order`, `notify`, `orders/:merchOrderId`, `sandbox-confirm`)
-  - `src/routes/passenger.routes.ts` — `/api/v1/passenger` (`auth/send-otp`, `auth/verify-otp`, `driver/:code`, `next-stop`, `me`)
+  - `src/routes/passenger.routes.ts` — `/api/v1/passenger` (`auth/login`, `driver/:code`, `next-stop`, `me`, `delete-account-request`)
   - `src/routes/admin.routes.ts` — `/api/v1/admin`
 - `mobile/` — Flutter driver application (`TarifPay`)
   - `lib/features/auth/` — App permissions, Login (+ Forgot PIN), Sign up, and 6-digit OTP verification

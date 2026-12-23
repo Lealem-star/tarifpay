@@ -69,7 +69,7 @@ export function PassengerApp({
   );
   const [travels, setTravels] = useState<TravelRecord[]>([]);
   const [lookup, setLookup] = useState<DriverLookupResponse | null>(null);
-  const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
+  const [selectedSeats, setSelectedSeats] = useState<number[]>([]);
   const [paySheetOpen, setPaySheetOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [retryDriverCode, setRetryDriverCode] = useState<string | null>(null);
@@ -139,7 +139,7 @@ export function PassengerApp({
           `/passenger/driver/${encodeURIComponent(clean)}`,
         );
         setLookup(res);
-        setSelectedSeat(null);
+        setSelectedSeats([]);
         setPage('dashboard');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Driver not found.';
@@ -216,13 +216,21 @@ export function PassengerApp({
     checkPendingOrderOnResume,
   ]);
 
+  function handleToggleSeat(seatNumber: number) {
+    setSelectedSeats((prev) =>
+      prev.includes(seatNumber)
+        ? prev.filter((s) => s !== seatNumber)
+        : [...prev, seatNumber].sort((a, b) => a - b),
+    );
+  }
+
   function handleOpenPay() {
     if (!lookup) return;
     if (!lookup.activeTrip) {
       showToast('Driver has not started a trip yet.');
       return;
     }
-    if (lookup.driver.paymentMode === 'ADVANCED' && selectedSeat === null) {
+    if (lookup.driver.paymentMode === 'ADVANCED' && selectedSeats.length === 0) {
       showToast(tr(lang, 'Select your seat below'));
       return;
     }
@@ -377,9 +385,26 @@ export function PassengerApp({
                   lookup.activeTrip?.seats ??
                   Array.from({ length: lookup.driver.seatCount }, () => false)
                 }
-                selectedSeat={selectedSeat}
-                onSelectSeat={setSelectedSeat}
+                selectedSeats={selectedSeats}
+                onToggleSeat={handleToggleSeat}
               />
+
+              {selectedSeats.length > 0 && (
+                <div className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs font-bold text-amber-950">
+                  <span>
+                    {lang === 'am'
+                      ? `የተመረጡ መቀመጫዎች (${selectedSeats.length}): ${selectedSeats.join(', ')}`
+                      : `Selected Seats (${selectedSeats.length}): ${selectedSeats.join(', ')}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSeats([])}
+                    className="text-rose-600 underline underline-offset-2"
+                  >
+                    {lang === 'am' ? 'አጽዳ' : 'Clear'}
+                  </button>
+                </div>
+              )}
 
               {/* Pay Fare CTA */}
               <div className="pt-1">
@@ -506,7 +531,8 @@ export function PassengerApp({
             open={paySheetOpen}
             lang={lang}
             lookup={lookup}
-            selectedSeat={selectedSeat}
+            selectedSeats={selectedSeats}
+            initialFullName={passenger?.fullName ?? null}
             initialPhone={passenger?.phone ?? null}
             onClose={() => setPaySheetOpen(false)}
             onError={(msg) => showToast(msg)}

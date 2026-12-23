@@ -36,6 +36,64 @@ export function parseSeatsJson(raw: string, seatCount = 5): boolean[] {
   return Array.from({ length: seatCount }, () => false);
 }
 
+/**
+ * Encodes single or multiple selected seats alongside an optional stopId into
+ * `PaymentOrder.seatNumber` + `PaymentOrder.stopId` (`VarChar(64)`) without needing
+ * a database schema migration.
+ */
+export function encodeOrderSeatsAndStop(
+  seatNumbers: number[],
+  stopId?: string | null,
+): { seatNumber: number | null; encodedStopId: string | null } {
+  const unique = Array.from(new Set(seatNumbers)).sort((a, b) => a - b);
+  if (unique.length === 0) {
+    return { seatNumber: null, encodedStopId: stopId ?? null };
+  }
+  if (unique.length === 1) {
+    return { seatNumber: unique[0], encodedStopId: stopId ?? null };
+  }
+  let mask = 0n;
+  for (const seat of unique) {
+    mask |= 1n << BigInt(seat - 1);
+  }
+  const encodedStopId = `m:${mask.toString(36)}${stopId ? `|${stopId}` : ''}`;
+  return { seatNumber: unique[0], encodedStopId };
+}
+
+/**
+ * Decodes single or multi-seat selection from `PaymentOrder.seatNumber` + `PaymentOrder.stopId`.
+ */
+export function decodeOrderSeatsAndStop(
+  seatNumber: number | null,
+  rawStopId: string | null,
+): { seatNumbers: number[]; stopId: string | null } {
+  if (rawStopId && rawStopId.startsWith('m:')) {
+    const [maskPart, realStopId] = rawStopId.split('|');
+    const digits = maskPart.slice(2);
+    let mask = 0n;
+    for (const ch of digits) {
+      const val = parseInt(ch, 36);
+      if (!Number.isNaN(val)) {
+        mask = mask * 36n + BigInt(val);
+      }
+    }
+    const seatNumbers: number[] = [];
+    for (let i = 1; i <= 40; i++) {
+      if ((mask & (1n << BigInt(i - 1))) !== 0n) {
+        seatNumbers.push(i);
+      }
+    }
+    return {
+      seatNumbers: seatNumbers.length > 0 ? seatNumbers : seatNumber !== null ? [seatNumber] : [],
+      stopId: realStopId || null,
+    };
+  }
+  return {
+    seatNumbers: seatNumber !== null ? [seatNumber] : [],
+    stopId: rawStopId,
+  };
+}
+
 export function serializeDriver(driver: Driver) {
   return {
     id: driver.id,
