@@ -127,34 +127,38 @@ class ProfileTab extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    const Row(
+                    Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        TarifPayLogo(width: 112),
-                        Text(
-                          'AddisPay',
-                          style: TextStyle(
-                            color: Color(0xFF1D8FD1),
-                            fontWeight: FontWeight.w800,
-                          ),
+                        const TarifPayLogo(width: 108),
+                        Image.asset(
+                          'assets/images/enqopa_logo.png',
+                          height: 36,
+                          fit: BoxFit.contain,
                         ),
                       ],
                     ),
                     const SizedBox(height: 10),
                     const Text.rich(
                       TextSpan(
-                        text: 'በ',
-                        style: TextStyle(
-                          color: Color(0xFF111111),
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                        ),
                         children: [
                           TextSpan(
-                            text: 'AddisPay / QR',
-                            style: TextStyle(color: Color(0xFF1D8FD1)),
+                            text: 'QR ',
+                            style: TextStyle(
+                              color: Color(0xFF1D8FD1),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                          TextSpan(text: ' ስካን ያድርጉ ይክፈሉ!!'),
+                          TextSpan(
+                            text: 'ስካን ያድርጉ ይክፈሉ!',
+                            style: TextStyle(
+                              color: Color(0xFF111111),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ],
                       ),
                       textAlign: TextAlign.center,
