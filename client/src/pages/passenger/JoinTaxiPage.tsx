@@ -16,7 +16,7 @@ export function JoinTaxiPage({
   onJoinDriver,
   loading,
 }: JoinTaxiPageProps) {
-  const [code, setCode] = useState('380058');
+  const [code, setCode] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
 
   async function handleSubmit(e: FormEvent) {

@@ -344,6 +344,10 @@ const AM_STRINGS: Record<string, string> = {
   'Join a Taxi': 'ታክሲ ይቀላቀሉ',
   'Join Taxi': 'ታክሲ ይቀላቀሉ',
   'Connecting...': 'በመገናኘት ላይ...',
+  'Connecting to driver': 'ከአሽከርካሪ ጋር በመገናኘት ላይ',
+  'Loading live seat map...': 'የመቀመጫ ካርታ በመጫን ላይ...',
+  'Could not load driver': 'አሽከርካሪውን መጫን አልተቻለም',
+  'Enter a different Driver ID': 'ሌላ የአሽከርካሪ መለያ ያስገቡ',
   'Ride with TarifPay': 'በTarifPay ይጓዙ',
   'Enter the driver ID on the sticker or scan their QR code':
     'በተለጣፊው ላይ ያለውን የአሽከርካሪ መለያ ያስገቡ ወይም QR ይቃኙ',

@@ -35,11 +35,18 @@ export function parseHashRoute(): ParsedRoute {
   const searchParams = new URLSearchParams(window.location.search);
   const hashParams = new URLSearchParams(rawHashQuery);
 
+  const rawPath = rawHashPath || window.location.pathname;
+  const normalizedPath = rawPath.replace(/^\/+|\/+$/g, '').toLowerCase();
+  const pathDriverMatch = rawPath
+    .replace(/^\/+|\/+$/g, '')
+    .match(/^driver\/([^/]+)$/i);
+
   const driverCode = cleanDriverCode(
     hashParams.get('driver') ||
       hashParams.get('driverCode') ||
       searchParams.get('driver') ||
-      searchParams.get('driverCode'),
+      searchParams.get('driverCode') ||
+      (pathDriverMatch ? pathDriverMatch[1] : null),
   );
 
   const merchOrderId =
@@ -48,9 +55,6 @@ export function parseHashRoute(): ParsedRoute {
     searchParams.get('merchOrderId') ||
     searchParams.get('orderId') ||
     null;
-
-  const rawPath = rawHashPath || window.location.pathname;
-  const normalizedPath = rawPath.replace(/^\/+|\/+$/g, '').toLowerCase();
 
   let route: AppRoute = 'home';
   if (normalizedPath === 'login') {
@@ -115,6 +119,19 @@ export function navigateHash(
           : route;
   const query = qs.toString();
   const nextHash = `#/${routeSegment}${query ? `?${query}` : ''}`;
+
+  if (route === 'home' && window.location.search) {
+    const cleanSearch = new URLSearchParams(window.location.search);
+    if (cleanSearch.has('driver') || cleanSearch.has('driverCode')) {
+      cleanSearch.delete('driver');
+      cleanSearch.delete('driverCode');
+      const remaining = cleanSearch.toString();
+      const nextUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${nextHash}`;
+      window.history.replaceState(null, '', nextUrl);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      return;
+    }
+  }
 
   if (replace) {
     const base = `${window.location.pathname}${window.location.search}`;

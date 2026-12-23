@@ -41,7 +41,13 @@ import type {
   TravelRecord,
 } from '../types';
 
-type MiniPage = 'join' | 'dashboard' | 'profile' | 'history' | 'coins';
+type MiniPage =
+  | 'connecting'
+  | 'join'
+  | 'dashboard'
+  | 'profile'
+  | 'history'
+  | 'coins';
 
 interface PassengerAppProps {
   lang: Lang;
@@ -62,7 +68,9 @@ export function PassengerApp({
   onRequireLogin,
   onGoHome,
 }: PassengerAppProps) {
-  const [page, setPage] = useState<MiniPage>('join');
+  const [page, setPage] = useState<MiniPage>(
+    initialDriverCode ? 'connecting' : 'join',
+  );
 
   const [passenger, setPassenger] = useState<PassengerProfile | null>(
     initialPassenger,
@@ -127,14 +135,19 @@ export function PassengerApp({
   }, [loadPassengerMe]);
 
   const joinDriver = useCallback(
-    async (driverCode: string) => {
+    async (driverCode: string, fromDirectQr = false) => {
+      const clean = driverCode
+        .trim()
+        .replace(/^(?:TP|LK)-/i, '')
+        .replace(/\s+/g, '');
+      if (!clean) return;
+
       setLoading(true);
       setRetryDriverCode(null);
+      if (fromDirectQr) {
+        setPage('connecting');
+      }
       try {
-        const clean = driverCode
-          .trim()
-          .replace(/^(?:TP|LK)-/i, '')
-          .replace(/\s+/g, '');
         const res = await apiRequest<DriverLookupResponse>(
           `/passenger/driver/${encodeURIComponent(clean)}`,
         );
@@ -143,7 +156,7 @@ export function PassengerApp({
         setPage('dashboard');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Driver not found.';
-        setRetryDriverCode(driverCode.trim());
+        setRetryDriverCode(clean);
         showToast(msg);
       } finally {
         setLoading(false);
@@ -194,17 +207,22 @@ export function PassengerApp({
 
   useEffect(() => {
     let active = true;
-    (async () => {
-      await ensureAuthenticated();
-      if (!active) return;
 
-      if (initialDriverCode) {
-        await joinDriver(initialDriverCode);
-      }
-      if (initialOrderId || getPendingOrder()) {
-        await checkPendingOrderOnResume(initialOrderId);
-      }
-    })();
+    // Run auth check and pending order check concurrently so a scanned QR code
+    // fetches the driver's live seat map immediately without blocking.
+    void ensureAuthenticated();
+
+    if (initialDriverCode) {
+      void (async () => {
+        if (!active) return;
+        await joinDriver(initialDriverCode, true);
+      })();
+    }
+
+    if (initialOrderId || getPendingOrder()) {
+      void checkPendingOrderOnResume(initialOrderId);
+    }
+
     return () => {
       active = false;
     };
@@ -323,6 +341,51 @@ export function PassengerApp({
 
         {/* Main Content */}
         <main className="flex-1 overflow-y-auto pb-4">
+          {page === 'connecting' && (
+            <div className="p-4">
+              <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+                {loading || !retryDriverCode ? (
+                  <>
+                    <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-amber-200 border-t-[#FDB82B]" />
+                    <h2 className="mt-4 text-base font-bold text-slate-900">
+                      {tr(lang, 'Connecting to driver')} {initialDriverCode}
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {tr(lang, 'Loading live seat map...')}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
+                    <h2 className="mt-3 text-base font-bold text-slate-900">
+                      {tr(lang, 'Could not load driver')} {retryDriverCode}
+                    </h2>
+                    <div className="mt-4 space-y-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void joinDriver(retryDriverCode, true)}
+                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FDB82B] py-3 text-sm font-extrabold text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                        {tr(lang, 'Retry Connection')} ({retryDriverCode})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRetryDriverCode(null);
+                          setPage('join');
+                        }}
+                        className="w-full rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                      >
+                        {tr(lang, 'Enter a different Driver ID')}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {page === 'join' && (
             <>
               <JoinTaxiPage
@@ -466,16 +529,18 @@ export function PassengerApp({
         >
           <button
             type="button"
-            onClick={() => setPage(lookup ? 'dashboard' : 'join')}
+            onClick={() =>
+              setPage(lookup ? 'dashboard' : loading ? 'connecting' : 'join')
+            }
             className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition ${
-              page === 'join' || page === 'dashboard'
+              page === 'connecting' || page === 'join' || page === 'dashboard'
                 ? 'text-[#D99B00]'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <span
               className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
-                page === 'join' || page === 'dashboard'
+                page === 'connecting' || page === 'join' || page === 'dashboard'
                   ? 'bg-amber-100 text-[#B45309]'
                   : ''
               }`}
