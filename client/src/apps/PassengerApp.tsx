@@ -1,13 +1,11 @@
 import {
   AlertCircle,
   ArrowLeft,
+  Car,
   CheckCircle2,
   Coins,
-  Gauge,
   IdCard,
   Languages,
-  LogOut,
-  Menu,
   RefreshCw,
   Star,
   User,
@@ -68,7 +66,6 @@ export function PassengerApp({
   onGoHome,
 }: PassengerAppProps) {
   const [page, setPage] = useState<MiniPage>('join');
-  const [menuOpen, setMenuOpen] = useState(false);
 
   const [passenger, setPassenger] = useState<PassengerProfile | null>(
     initialPassenger,
@@ -251,6 +248,28 @@ export function PassengerApp({
     setPaySheetOpen(true);
   }
 
+  function handleOpenProtectedPage(target: 'coins' | 'profile') {
+    if (!getPassengerToken() && !isRunningInsideSuperApp()) {
+      onRequireLogin(lookup?.driver.driverCode ?? initialDriverCode);
+      return;
+    }
+    void loadPassengerMe();
+    setPage(target);
+  }
+
+  function handleLogout() {
+    setPassengerToken(null);
+    savePendingOrder(null);
+    setLookup(null);
+    setPassenger(null);
+    if (isRunningInsideSuperApp()) {
+      setPage('join');
+      void ensureAuthenticated();
+    } else {
+      onRequireLogin(null);
+    }
+  }
+
   const subTitle =
     page === 'join' || page === 'dashboard'
       ? tr(lang, 'Join a Taxi')
@@ -317,14 +336,7 @@ export function PassengerApp({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                if (!getPassengerToken() && !isRunningInsideSuperApp()) {
-                  onRequireLogin(lookup?.driver.driverCode ?? initialDriverCode);
-                  return;
-                }
-                void loadPassengerMe();
-                setPage('coins');
-              }}
+              onClick={() => handleOpenProtectedPage('coins')}
               className="flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-extrabold text-slate-900"
             >
               <Star className="h-4 w-4 fill-[#FDB82B] text-[#FDB82B]" />
@@ -339,93 +351,8 @@ export function PassengerApp({
               <Languages className="h-3.5 w-3.5" />
               <span>{lang === 'en' ? 'EN' : 'አማ'}</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setMenuOpen((o) => !o)}
-              className="rounded-xl border border-[#FDB82B] bg-white p-1.5 text-slate-800"
-              aria-label="Menu"
-            >
-              <Menu className="h-4.5 w-4.5" />
-            </button>
           </div>
         </div>
-
-        {/* Dropdown Menu */}
-        {menuOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-30"
-              onClick={() => setMenuOpen(false)}
-            />
-            <div className="absolute top-26 right-4 z-40 w-56 rounded-2xl border border-slate-200 bg-white py-2 shadow-xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  if (!getPassengerToken() && !isRunningInsideSuperApp()) {
-                    onRequireLogin(lookup?.driver.driverCode ?? initialDriverCode);
-                    return;
-                  }
-                  void loadPassengerMe();
-                  setPage('profile');
-                }}
-                className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <User className="h-4 w-4 text-slate-600" />
-                {tr(lang, 'Passenger Profile')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  if (!getPassengerToken() && !isRunningInsideSuperApp()) {
-                    onRequireLogin(lookup?.driver.driverCode ?? initialDriverCode);
-                    return;
-                  }
-                  void loadPassengerMe();
-                  setPage('coins');
-                }}
-                className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Coins className="h-4 w-4 text-[#FDB82B]" />
-                {tr(lang, 'TarifPay Coin')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setPage(lookup ? 'dashboard' : 'join');
-                }}
-                className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Gauge className="h-4 w-4 text-slate-600" />
-                {tr(lang, 'Dashboard')}
-              </button>
-              <hr className="my-1 border-slate-100" />
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setPassengerToken(null);
-                  savePendingOrder(null);
-                  setLookup(null);
-                  setPassenger(null);
-                  if (isRunningInsideSuperApp()) {
-                    setPage('join');
-                    void ensureAuthenticated();
-                  } else {
-                    onRequireLogin(null);
-                  }
-                }}
-                className="flex w-full items-center gap-3 px-4 py-3 text-sm font-semibold text-rose-600 hover:bg-rose-50"
-              >
-                <LogOut className="h-4 w-4" />
-                {tr(lang, 'Logout')}
-              </button>
-            </div>
-          </>
-        )}
 
         {/* Toast Alert */}
         {toast && (
@@ -448,7 +375,7 @@ export function PassengerApp({
         )}
 
         {/* Main Content */}
-        <main className="safe-bottom flex-1 overflow-y-auto">
+        <main className="flex-1 overflow-y-auto pb-4">
           {page === 'join' && (
             <>
               <JoinTaxiPage
@@ -566,6 +493,7 @@ export function PassengerApp({
               }}
               onOpenCoins={() => setPage('coins')}
               onOpenHistory={() => setPage('history')}
+              onLogout={handleLogout}
             />
           )}
 
@@ -585,6 +513,73 @@ export function PassengerApp({
             />
           )}
         </main>
+
+        {/* Bottom Navigation Bar */}
+        <nav
+          aria-label="Passenger navigation"
+          className="safe-bottom sticky bottom-0 z-20 grid grid-cols-3 border-t border-slate-200 bg-white/95 px-2 pt-2 backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => setPage(lookup ? 'dashboard' : 'join')}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition ${
+              page === 'join' || page === 'dashboard'
+                ? 'text-[#D99B00]'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span
+              className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
+                page === 'join' || page === 'dashboard'
+                  ? 'bg-amber-100 text-[#B45309]'
+                  : ''
+              }`}
+            >
+              <Car className="h-5 w-5" />
+            </span>
+            <span>{lang === 'am' ? 'ጉዞ' : 'Ride'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenProtectedPage('coins')}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition ${
+              page === 'coins'
+                ? 'text-[#D99B00]'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span
+              className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
+                page === 'coins' ? 'bg-amber-100 text-[#B45309]' : ''
+              }`}
+            >
+              <Coins className="h-5 w-5" />
+            </span>
+            <span>{lang === 'am' ? 'ኮይን' : 'Coins'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenProtectedPage('profile')}
+            className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition ${
+              page === 'profile' || page === 'history'
+                ? 'text-[#D99B00]'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <span
+              className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
+                page === 'profile' || page === 'history'
+                  ? 'bg-amber-100 text-[#B45309]'
+                  : ''
+              }`}
+            >
+              <User className="h-5 w-5" />
+            </span>
+            <span>{lang === 'am' ? 'መገለጫ' : 'Profile'}</span>
+          </button>
+        </nav>
 
         {lookup && (
           <PaymentSheet
