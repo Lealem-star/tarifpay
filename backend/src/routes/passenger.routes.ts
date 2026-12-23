@@ -155,8 +155,15 @@ passengerRouter.get(
     const driverCode = cleanDriverCode(String(req.params.code));
     const driver = await prisma.driver.findUnique({
       where: { driverCode },
-      include: {
-        routes: { include: { stops: true }, orderBy: { createdAt: 'asc' } },
+      select: {
+        id: true,
+        driverCode: true,
+        fullName: true,
+        carModel: true,
+        plateNumber: true,
+        paymentMode: true,
+        isVerified: true,
+        activeRouteId: true,
       },
     });
 
@@ -164,16 +171,34 @@ passengerRouter.get(
       throw new HttpError(404, 'Driver not found or not verified.');
     }
 
-    const activeRoute =
-      driver.routes.find((r) => r.id === driver.activeRouteId) ??
-      driver.routes[0] ??
-      null;
+    const [activeRoute, activeTrip] = await Promise.all([
+      driver.activeRouteId
+        ? prisma.route.findFirst({
+            where: { id: driver.activeRouteId, driverId: driver.id },
+            include: { stops: true },
+          })
+        : prisma.route.findFirst({
+            where: { driverId: driver.id },
+            include: { stops: true },
+            orderBy: { createdAt: 'asc' },
+          }),
+      prisma.trip.findFirst({
+        where: { driverId: driver.id, status: 'ACTIVE' },
+        orderBy: { startedAt: 'desc' },
+      }),
+    ]);
 
-    const activeTrip = await prisma.trip.findFirst({
-      where: { driverId: driver.id, status: 'ACTIVE' },
-      orderBy: { startedAt: 'desc' },
-    });
+    const resolvedRoute =
+      activeRoute ??
+      (driver.activeRouteId
+        ? await prisma.route.findFirst({
+            where: { driverId: driver.id },
+            include: { stops: true },
+            orderBy: { createdAt: 'asc' },
+          })
+        : null);
 
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       driver: {
         driverCode: driver.driverCode,
@@ -183,7 +208,7 @@ passengerRouter.get(
         paymentMode: driver.paymentMode,
         seatCount: activeTrip?.seatCount ?? getSeatCountForCarModel(driver.carModel),
       },
-      activeRoute: activeRoute ? serializeRoute(activeRoute) : null,
+      activeRoute: resolvedRoute ? serializeRoute(resolvedRoute) : null,
       activeTrip: activeTrip ? serializeTrip(activeTrip) : null,
     });
   }),

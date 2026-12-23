@@ -49,6 +49,31 @@ type MiniPage =
   | 'history'
   | 'coins';
 
+interface DriverPrefetchEntry {
+  code: string;
+  startedAt: number;
+  promise: Promise<DriverLookupResponse>;
+}
+
+declare global {
+  interface Window {
+    __TARIFPAY_DRIVER_PREFETCH__?: DriverPrefetchEntry;
+  }
+}
+
+function consumeDriverPrefetch(
+  code: string,
+): Promise<DriverLookupResponse> | null {
+  if (typeof window === 'undefined') return null;
+  const entry = window.__TARIFPAY_DRIVER_PREFETCH__;
+  if (!entry) return null;
+  window.__TARIFPAY_DRIVER_PREFETCH__ = undefined;
+  if (entry.code !== code || Date.now() - entry.startedAt > 15000) {
+    return null;
+  }
+  return entry.promise;
+}
+
 interface PassengerAppProps {
   lang: Lang;
   initialDriverCode: string | null;
@@ -150,9 +175,12 @@ export function PassengerApp({
         setPage('connecting');
       }
       try {
-        const res = await apiRequest<DriverLookupResponse>(
-          `/passenger/driver/${encodeURIComponent(clean)}`,
-        );
+        const prefetched = consumeDriverPrefetch(clean);
+        const res = prefetched
+          ? await prefetched
+          : await apiRequest<DriverLookupResponse>(
+              `/passenger/driver/${encodeURIComponent(clean)}`,
+            );
         setLookup(res);
         setSelectedSeats([]);
         setPage('dashboard');
@@ -433,45 +461,41 @@ export function PassengerApp({
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto pb-4">
               {page === 'connecting' && (
-                <div className="p-4">
-                  <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-                    {loading || !retryDriverCode ? (
-                      <>
-                        <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-amber-200 border-t-[#FDB82B]" />
-                        <h2 className="mt-4 text-base font-bold text-slate-900">
-                          {tr(lang, 'Connecting to driver')} {initialDriverCode}
-                        </h2>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {tr(lang, 'Loading live seat map...')}
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
-                        <h2 className="mt-3 text-base font-bold text-slate-900">
-                          {tr(lang, 'Could not load driver')} {retryDriverCode}
-                        </h2>
-                        <div className="mt-4 space-y-2.5">
-                          <button
-                            type="button"
-                            onClick={() => void joinDriver(retryDriverCode, true)}
-                            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FDB82B] py-3 text-sm font-extrabold text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]"
-                          >
-                            <RefreshCw className="h-4 w-4" />
-                            {tr(lang, 'Retry Connection')} ({retryDriverCode})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleLeaveTrip}
-                            className="w-full rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                          >
-                            {tr(lang, 'Enter a different Driver ID')}
-                          </button>
-                        </div>
-                      </>
-                    )}
+                loading || !retryDriverCode ? (
+                  <div className="flex min-h-full items-center justify-center p-6">
+                    <div
+                      role="status"
+                      aria-label={tr(lang, 'Connecting...')}
+                      className="h-14 w-14 animate-spin rounded-full border-[5px] border-amber-200 border-t-[#FDB82B]"
+                    />
                   </div>
-                </div>
+                ) : (
+                  <div className="flex min-h-full items-center justify-center p-4">
+                    <div className="w-full rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+                      <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
+                      <h2 className="mt-3 text-base font-bold text-slate-900">
+                        {tr(lang, 'Could not load driver')} {retryDriverCode}
+                      </h2>
+                      <div className="mt-4 space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void joinDriver(retryDriverCode, true)}
+                          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FDB82B] py-3 text-sm font-extrabold text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]"
+                        >
+                          <RefreshCw className="h-4 w-4" />
+                          {tr(lang, 'Retry Connection')} ({retryDriverCode})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleLeaveTrip}
+                          className="w-full rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                        >
+                          {tr(lang, 'Enter a different Driver ID')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
               )}
 
               {page === 'join' && (

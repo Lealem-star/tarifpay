@@ -19,16 +19,18 @@ export function createApp() {
     }),
   );
 
-  const corsOrigins = env.CORS_ORIGIN.split(',')
+  const configuredOrigins = env.CORS_ORIGIN.split(',')
     .map((o) => o.trim())
     .filter(Boolean);
+  const allowAllOrigins =
+    configuredOrigins.length === 0 || configuredOrigins.includes('*');
+  const allowedOrigins = Array.from(
+    new Set([...configuredOrigins, 'https://tarifpay.vercel.app']),
+  );
 
   app.use(
     cors({
-      origin:
-        corsOrigins.length === 0 || corsOrigins.includes('*')
-          ? true
-          : corsOrigins,
+      origin: allowAllOrigins ? true : allowedOrigins,
       methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),

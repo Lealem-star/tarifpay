@@ -10,12 +10,65 @@
     <meta name="format-detection" content="telephone=no" />
     <title>TarifPay</title>
     <link rel="icon" type="image/png" href="/tarifpay_logo.png" />
+    <link rel="preconnect" href="https://tarifpay.onrender.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <script>
+      (function () {
+        try {
+          var s = new URLSearchParams(location.search);
+          var h = location.hash ? location.hash.slice(1) : '';
+          var hp = new URLSearchParams(h.split('?')[1] || '');
+          var raw =
+            hp.get('driver') ||
+            hp.get('driverCode') ||
+            s.get('driver') ||
+            s.get('driverCode');
+          if (!raw) return;
+          var code = raw.trim().replace(/^(?:TP|LK)-/i, '').replace(/\s+/g, '');
+          if (!code) return;
+          var isLocal =
+            location.hostname === 'localhost' ||
+            location.hostname === '127.0.0.1';
+          var envBase = '%VITE_API_BASE_URL%';
+          var apiBase =
+            !isLocal && (!envBase || envBase.indexOf('%') === 0 || /tarifpay\.onrender\.com/i.test(envBase) || envBase.charAt(0) === '/')
+              ? '/api/v1'
+              : envBase && envBase.indexOf('%') !== 0
+                ? envBase.replace(/\/+$/, '')
+                : 'https://tarifpay.onrender.com/api/v1';
+          var url = apiBase + '/passenger/driver/' + encodeURIComponent(code);
+          window.__TARIFPAY_DRIVER_PREFETCH__ = {
+            code: code,
+            startedAt: Date.now(),
+            promise: fetch(url, {
+              headers: { 'Content-Type': 'application/json' },
+            }).then(function (r) {
+              return r.json().catch(function () {
+                return {};
+              }).then(function (d) {
+                if (!r.ok) {
+                  throw new Error((d && d.error) || 'Request failed (' + r.status + ')');
+                }
+                return d;
+              });
+            }),
+          };
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased">
     <div id="root"></div>

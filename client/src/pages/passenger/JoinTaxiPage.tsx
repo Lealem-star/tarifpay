@@ -1,9 +1,14 @@
 import { QrCode, Search } from 'lucide-react';
-import { FormEvent, useState } from 'react';
-import { QrScannerModal } from '../../components/passenger/QrScannerModal';
+import { FormEvent, Suspense, lazy, useState } from 'react';
 import { LOGO_SRC, tr } from '../../lib/api';
 import { scanDriverQr } from '../../lib/telebirrBridge';
 import type { Lang } from '../../types';
+
+const QrScannerModal = lazy(() =>
+  import('../../components/passenger/QrScannerModal').then((m) => ({
+    default: m.QrScannerModal,
+  })),
+);
 
 interface JoinTaxiPageProps {
   lang: Lang;
@@ -92,15 +97,19 @@ export function JoinTaxiPage({
         </button>
       </div>
 
-      <QrScannerModal
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onDetected={(detectedCode) => {
-          setScannerOpen(false);
-          setCode(detectedCode);
-          void onJoinDriver(detectedCode);
-        }}
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <QrScannerModal
+            open={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onDetected={(detectedCode) => {
+              setScannerOpen(false);
+              setCode(detectedCode);
+              void onJoinDriver(detectedCode);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

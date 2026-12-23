@@ -82,16 +82,29 @@ async function generateUniqueDriverCode(): Promise<string> {
 }
 
 export async function buildDriverBootstrap(driverId: string) {
-  const driver = await prisma.driver.findUnique({ where: { id: driverId } });
+  const [driver, initialRoutes, initialTrip, transactions] = await Promise.all([
+    prisma.driver.findUnique({ where: { id: driverId } }),
+    prisma.route.findMany({
+      where: { driverId },
+      include: { stops: true },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.trip.findFirst({
+      where: { driverId, status: 'ACTIVE' },
+      orderBy: { startedAt: 'desc' },
+    }),
+    prisma.transaction.findMany({
+      where: { driverId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }),
+  ]);
+
   if (!driver) {
     throw new HttpError(404, 'Driver not found');
   }
 
-  let routes = await prisma.route.findMany({
-    where: { driverId },
-    include: { stops: true },
-    orderBy: { createdAt: 'asc' },
-  });
+  let routes = initialRoutes;
 
   if (routes.length === 0) {
     const defaultRoute = await prisma.route.create({
@@ -117,10 +130,7 @@ export async function buildDriverBootstrap(driverId: string) {
     driver.activeRouteId = routes[0].id;
   }
 
-  let activeTrip = await prisma.trip.findFirst({
-    where: { driverId, status: 'ACTIVE' },
-    orderBy: { startedAt: 'desc' },
-  });
+  let activeTrip = initialTrip;
 
   if (!activeTrip && driver.totalTrips === 0) {
     const seatCount = getSeatCountForCarModel(driver.carModel);
@@ -134,12 +144,6 @@ export async function buildDriverBootstrap(driverId: string) {
       },
     });
   }
-
-  const transactions = await prisma.transaction.findMany({
-    where: { driverId },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-  });
 
   return {
     driver: serializeDriver(driver),
