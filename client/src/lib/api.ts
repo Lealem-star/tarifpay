@@ -74,30 +74,49 @@ export function normalizeSecureApiUrl(candidate: string): string {
   const clean = candidate.trim().replace(/\/+$/, '');
   if (!clean) return DEFAULT_API_URL;
   if (clean.startsWith('/')) return clean;
-  if (clean.startsWith('http://') && !isLocalhostHostname(clean)) {
-    return clean.replace(/^http:\/\//i, 'https://');
+  let normalized = clean;
+  if (normalized.startsWith('http://') && !isLocalhostHostname(normalized)) {
+    normalized = normalized.replace(/^http:\/\//i, 'https://');
   }
   if (
     import.meta.env.PROD &&
-    clean.startsWith('http://') &&
+    normalized.startsWith('http://') &&
     typeof window !== 'undefined' &&
     window.location.protocol === 'https:'
   ) {
     return DEFAULT_API_URL;
   }
-  return clean;
+  // Ensure direct backend host URLs include the `/api/v1` base prefix
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.pathname === '' || parsed.pathname === '/') {
+      normalized = `${parsed.origin}/api/v1`;
+    }
+  } catch {
+    // Keep as-is
+  }
+  return normalized;
 }
 
 export function getApiBaseUrl(): string {
   const envUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
   const candidate = (envUrl && envUrl.trim()) || DEFAULT_API_URL;
-  if (
-    candidate.startsWith('/') &&
-    typeof window !== 'undefined' &&
-    window.location.protocol === 'file:'
-  ) {
+
+  if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
     return DEFAULT_API_URL;
   }
+
+  // In production web hosting (e.g. Vercel), route Render API calls through the
+  // same-origin `/api/v1` proxy in `vercel.json` to prevent CORS preflight errors.
+  if (
+    import.meta.env.PROD &&
+    typeof window !== 'undefined' &&
+    !isLocalhostHostname(window.location.origin) &&
+    (candidate.startsWith('/') || /tarifpay\.onrender\.com/i.test(candidate))
+  ) {
+    return '/api/v1';
+  }
+
   return normalizeSecureApiUrl(candidate);
 }
 

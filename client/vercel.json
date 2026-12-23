@@ -5,8 +5,8 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/v1/:path*",
-      "destination": "https://tarifpay.onrender.com/api/v1/:path*"
+      "source": "/api/v1/(.*)",
+      "destination": "https://tarifpay.onrender.com/api/v1/$1"
     },
     {
       "source": "/(.*)",
