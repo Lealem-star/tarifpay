@@ -12,6 +12,7 @@ import 'package:lekfel_driver/core/api/sse_client.dart';
 import 'package:lekfel_driver/core/l10n/app_strings.dart';
 import 'package:lekfel_driver/core/services/voice_service.dart';
 import 'package:lekfel_driver/core/state/app_controller.dart';
+import 'package:lekfel_driver/core/widgets/lekfel_widgets.dart';
 
 class _SpyVoiceAnnouncer implements VoiceAnnouncer {
   int fareCalls = 0;
@@ -154,7 +155,10 @@ void main() {
       await tester.tap(find.text('CONTINUE'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.byType(TarifPayLogo), findsWidgets);
+      expect(find.byIcon(Icons.logout), findsOneWidget);
+      expect(find.text('49'), findsNothing);
+      expect(find.byIcon(Icons.menu), findsNothing);
       expect(find.text('Pay'), findsNothing);
       expect(find.text('0 Birr'), findsOneWidget);
 

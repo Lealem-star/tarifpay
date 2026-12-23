@@ -38,121 +38,38 @@ class _MainShellState extends State<MainShell> {
     final surface = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
     final line = isDark ? AppColors.lineDark : AppColors.lineLight;
 
-    final titles = [
-      t('Dashboard'),
-      t('Wallet'),
-      t('Routes'),
-      t('Profile'),
-    ];
-
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
           child: Row(
             children: [
-              Flexible(
-                child: Text(
-                  titles[c.tabIndex],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: AppColors.green, width: 1.5),
-                ),
-                child: const Text(
-                  '49',
-                  style: TextStyle(
-                    color: AppColors.green,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
+              const TarifPayLogo(width: 56, height: 42),
               const Spacer(),
               LanguagePillButton(
                 label: c.language == AppLanguage.en ? '🇬🇧 EN' : '🇪🇹 አማ',
                 onPressed: c.toggleLanguage,
               ),
               const SizedBox(width: 8),
-              PopupMenuButton<String>(
-                onSelected: (value) {
-                  switch (value) {
-                    case 'home':
-                      c.setTab(0);
-                    case 'profile':
-                      c.setTab(3);
-                    case 'wallet':
-                      c.setTab(1);
-                    case 'logout':
-                      c.logout();
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: 'home',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.speed, size: 20),
-                        const SizedBox(width: 10),
-                        Text(t('Dashboard')),
-                      ],
+              Tooltip(
+                message: t('Logout'),
+                child: InkWell(
+                  onTap: c.logout,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    width: 42,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.red, width: 1.5),
+                    ),
+                    child: const Icon(
+                      Icons.logout,
+                      size: 20,
+                      color: AppColors.red,
                     ),
                   ),
-                  PopupMenuItem(
-                    value: 'profile',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.person_outline, size: 20),
-                        const SizedBox(width: 10),
-                        Text(t('Profile')),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'wallet',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.account_balance_wallet_outlined, size: 20),
-                        const SizedBox(width: 10),
-                        Text(t('Wallet')),
-                      ],
-                    ),
-                  ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'logout',
-                    child: Row(
-                      children: [
-                        const Icon(Icons.logout, size: 20, color: AppColors.red),
-                        const SizedBox(width: 10),
-                        Text(
-                          t('Logout'),
-                          style: const TextStyle(color: AppColors.red),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                child: Container(
-                  width: 42,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.yellow, width: 1.5),
-                  ),
-                  child: const Icon(Icons.menu),
                 ),
               ),
             ],
