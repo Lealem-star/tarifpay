@@ -1,22 +1,27 @@
 import {
+  AlertCircle,
   ArrowRight,
   BarChart3,
-  Car,
+  Calendar,
+  CheckCircle2,
   ChevronDown,
-  Gift,
   Languages,
-  Lock,
   LogOut,
-  Percent,
+  RefreshCw,
   Route,
-  Smartphone,
-  Star,
+  Ticket,
+  Trophy,
   User,
-  Wallet,
+  XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
-import { formatEtb, tr } from '../../lib/api';
-import type { Lang, PassengerProfile, TravelRecord } from '../../types';
+import { useCallback, useEffect, useState } from 'react';
+import { apiRequest, formatAddisDate, formatEtb, tr } from '../../lib/api';
+import type {
+  Lang,
+  PassengerEntriesResponse,
+  PassengerProfile,
+  TravelRecord,
+} from '../../types';
 
 export function PassengerProfilePage({
   lang,
@@ -24,7 +29,7 @@ export function PassengerProfilePage({
   travels,
   onUpdateName,
   onChangeLang,
-  onOpenCoins,
+  onOpenEntries,
   onOpenHistory,
   onLogout,
 }: {
@@ -33,7 +38,7 @@ export function PassengerProfilePage({
   travels: TravelRecord[];
   onUpdateName: (name: string) => Promise<void>;
   onChangeLang: (lang: Lang) => void;
-  onOpenCoins: () => void;
+  onOpenEntries: () => void;
   onOpenHistory: () => void;
   onLogout: () => void;
 }) {
@@ -94,22 +99,26 @@ export function PassengerProfilePage({
 
       <button
         type="button"
-        onClick={onOpenCoins}
-        className="flex w-full items-center justify-between rounded-2xl bg-[#0F172A] p-4 text-left text-white shadow-sm"
+        onClick={onOpenEntries}
+        className="flex w-full items-center justify-between rounded-2xl bg-[#0B2239] p-4 text-left text-white shadow-sm"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#FDB82B] text-white">
-            <Star className="h-5 w-5 fill-white" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F59E0B] text-[#0B2239]">
+            <Ticket className="h-5 w-5" />
           </div>
           <div>
             <div className="text-[11px] font-bold tracking-wider text-amber-300 uppercase">
-              TARIFPAY COIN
+              {tr(lang, 'My Entries')}
             </div>
-            <div className="text-lg font-extrabold">
-              {passenger.coinsBalance} TarifPay coin
+            <div className="text-base font-extrabold">
+              {lang === 'am'
+                ? 'የዘመቻ ዕጣ ቁጥሮችዎን ይመልከቱ'
+                : 'View Your Campaign Lottery Entries'}
             </div>
-            <div className="text-xs text-slate-400">
-              +10 TarifPay coin every payment
+            <div className="text-xs text-slate-300">
+              {lang === 'am'
+                ? '1 የተከፈለ ወንበር = 1 የዕጣ ቁጥር'
+                : '1 paid seat = 1 verified lottery entry'}
             </div>
           </div>
         </div>
@@ -294,8 +303,8 @@ export function TravelHistoryPage({
                   <div className="font-bold text-slate-900">
                     {formatEtb(t.amount)} ETB
                   </div>
-                  <div className="text-[11px] font-bold text-amber-600">
-                    +{t.coinsEarned} coin
+                  <div className="text-[11px] text-slate-400">
+                    {formatAddisDate(t.createdAt, lang)}
                   </div>
                 </div>
               </div>
@@ -307,147 +316,288 @@ export function TravelHistoryPage({
   );
 }
 
-export function TarifPayCoinPage({
-  lang,
-  passenger,
-  travels,
-}: {
-  lang: Lang;
-  passenger: PassengerProfile;
-  travels: TravelRecord[];
-}) {
-  const perks = [
-    {
-      icon: Percent,
-      bg: 'bg-emerald-500',
-      title: 'Fare discounts',
-      desc: 'Use TarifPay coin to pay part of your fare.',
-    },
-    {
-      icon: Car,
-      bg: 'bg-[#FDB82B]',
-      title: 'Free rides',
-      desc: 'Swap your TarifPay coin for a free trip.',
-    },
-    {
-      icon: Smartphone,
-      bg: 'bg-sky-500',
-      title: 'Airtime & data',
-      desc: 'Turn TarifPay coin into mobile airtime.',
-    },
-    {
-      icon: Gift,
-      bg: 'bg-rose-500',
-      title: 'Partner offers',
-      desc: 'Exclusive deals from TarifPay partners.',
-    },
-  ];
+function EntryStatusBadge({ status, lang }: { status: string; lang: Lang }) {
+  const styles: Record<string, string> = {
+    VALID: 'bg-emerald-100 text-emerald-800',
+    SELECTED: 'bg-amber-100 text-amber-900',
+    WINNER_CONFIRMED: 'bg-amber-400 text-[#0B2239]',
+    INVALIDATED: 'bg-rose-100 text-rose-700',
+    NOT_SELECTED: 'bg-slate-100 text-slate-600',
+    PENDING: 'bg-sky-100 text-sky-800',
+  };
+  const amLabels: Record<string, string> = {
+    VALID: 'ትክክለኛ',
+    SELECTED: 'ተመርጧል',
+    WINNER_CONFIRMED: 'አሸናፊ',
+    INVALIDATED: 'ተሰርዟል',
+    NOT_SELECTED: 'አልተመረጠም',
+    PENDING: 'በመጠባበቅ ላይ',
+  };
+  return (
+    <span
+      className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+        styles[status] ?? 'bg-slate-100 text-slate-700'
+      }`}
+    >
+      {lang === 'am' ? amLabels[status] ?? status : status.replace('_', ' ')}
+    </span>
+  );
+}
+
+export function PassengerEntriesPage({ lang }: { lang: Lang }) {
+  const [data, setData] = useState<PassengerEntriesResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadEntries = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest<PassengerEntriesResponse>(
+        '/campaigns/passenger/entries',
+      );
+      setData(res);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load your entries.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEntries();
+  }, [loadEntries]);
+
+  if (loading && !data) {
+    return (
+      <div className="flex min-h-[320px] items-center justify-center p-6">
+        <div
+          role="status"
+          aria-label="Loading entries"
+          className="h-12 w-12 animate-spin rounded-full border-4 border-amber-200 border-t-[#FDB82B]"
+        />
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="p-4">
+        <div className="rounded-3xl border border-rose-200 bg-white p-6 text-center shadow-xs">
+          <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
+          <div className="mt-3 text-base font-bold text-slate-900">
+            {lang === 'am' ? 'ዕጣዎችን መጫን አልተቻለም' : 'Could not load entries'}
+          </div>
+          <p className="mt-1 text-xs text-slate-500">{error}</p>
+          <button
+            type="button"
+            onClick={() => void loadEntries()}
+            className="mt-4 inline-flex items-center gap-2 rounded-2xl bg-[#FDB82B] px-5 py-2.5 text-xs font-extrabold text-[#2B1D00]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {tr(lang, 'Retry Connection')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const active = data?.activeCampaign ?? null;
+  const closed = data?.closedCampaign ?? null;
+  const featured = active ?? closed;
+  const activeEntries = (data?.entries ?? []).filter(
+    (e) => active && e.campaign.id === active.id,
+  );
+  const pastEntries = (data?.entries ?? []).filter(
+    (e) => !active || e.campaign.id !== active.id,
+  );
 
   return (
     <div className="space-y-4 p-4">
-      <div className="rounded-3xl bg-[#0F172A] p-5 text-white shadow-md">
-        <div className="text-xs font-bold tracking-widest text-amber-300 uppercase">
-          TARIFPAY COIN
-        </div>
-        <div className="mt-3 flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FDB82B]">
-            <Star className="h-6 w-6 fill-white text-white" />
+      {/* Header + Refresh */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-extrabold text-slate-900">
+          {tr(lang, 'My Entries')}
+        </h2>
+        <button
+          type="button"
+          onClick={() => void loadEntries()}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          {lang === 'am' ? 'አድስ' : 'Refresh'}
+        </button>
+      </div>
+
+      {/* Campaign Summary Banner */}
+      {featured ? (
+        <div className="rounded-3xl bg-[#0B2239] p-5 text-white shadow-md">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-bold text-amber-300">
+              <Trophy className="h-3.5 w-3.5" />
+              {active
+                ? lang === 'am'
+                  ? 'ንቁ ዘመቻ'
+                  : 'ACTIVE CAMPAIGN'
+                : lang === 'am'
+                  ? 'ዘመቻው ተዘግቷል'
+                  : `CAMPAIGN ${featured.status}`}
+            </span>
+            <span className="font-mono text-xs font-bold text-slate-300">
+              {featured.code}
+            </span>
           </div>
-          <span className="text-4xl font-extrabold">{passenger.coinsBalance}</span>
-          <span className="text-sm text-slate-300">TarifPay coin</span>
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-amber-200">
-            +10 TarifPay coin every payment
-          </span>
-          <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-slate-300">
-            Lifetime earned: {passenger.lifetimeCoins}
-          </span>
-        </div>
-      </div>
 
-      <div>
-        <h3 className="text-base font-bold text-slate-900">
-          {tr(lang, 'Ways to use your TarifPay coin')}
-        </h3>
-        <p className="text-xs text-slate-500">
-          Keep collecting — redeeming is coming soon.
-        </p>
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          {perks.map(({ icon: Icon, bg, title, desc }) => (
-            <div
-              key={title}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
-            >
-              <div>
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl text-white ${bg}`}
-                >
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="mt-3 text-sm font-bold text-slate-900">{title}</div>
-                <p className="mt-1 text-xs text-slate-500">{desc}</p>
+          <div className="mt-3 text-lg font-extrabold">{featured.name}</div>
+          {featured.prize && (
+            <div className="mt-1 text-sm font-semibold text-amber-300">
+              {lang === 'am' ? 'የተሳፋሪ ሽልማት: ' : 'Passenger Prize: '}
+              {featured.prize.prizeName}
+            </div>
+          )}
+
+          <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl bg-white/10 p-3">
+            <div>
+              <div className="text-[11px] text-slate-300">
+                {lang === 'am' ? 'ትክክለኛ ዕጣዎች' : 'Total Valid Entries'}
               </div>
-              <div className="mt-3 inline-flex w-fit items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500">
-                <Lock className="h-3 w-3" /> COMING SOON
+              <div className="mt-0.5 text-2xl font-extrabold text-[#FDB82B]">
+                {data?.totalValidEntries ?? 0}
               </div>
             </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <h3 className="text-base font-bold text-slate-900">
-          {tr(lang, 'How to earn')}
-        </h3>
-        <div className="mt-3 space-y-3 text-sm">
-          <EarnRow
-            icon={Car}
-            title="Ride with TarifPay"
-            desc="Join any TarifPay taxi with the driver code or QR."
-          />
-          <EarnRow
-            icon={Wallet}
-            title="Pay your fare in the app"
-            desc="Pay with AddisPay — every successful payment counts."
-          />
-          <EarnRow
-            icon={Star}
-            title="Collect TarifPay coin"
-            desc="Get 10 TarifPay coin for every payment, instantly."
-          />
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <h3 className="text-base font-bold text-slate-900">
-          {tr(lang, 'Activity')}
-        </h3>
-        {travels.length === 0 ? (
-          <div className="flex flex-col items-center py-6 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FDB82B] text-white">
-              <Star className="h-6 w-6 fill-white" />
+            <div>
+              <div className="flex items-center gap-1 text-[11px] text-slate-300">
+                <Calendar className="h-3 w-3" />
+                <span>{lang === 'am' ? 'የመዝጊያ ቀን' : 'Closing Date'}</span>
+              </div>
+              <div className="mt-1 text-xs font-bold text-white">
+                {formatAddisDate(featured.endDate, lang)}
+              </div>
             </div>
-            <div className="mt-3 font-bold text-slate-800">No TarifPay coin yet</div>
-            <p className="mt-1 text-xs text-slate-500">
-              Pay your next fare in the app to earn 10 TarifPay coin.
+          </div>
+
+          {!active && (
+            <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">
+              {lang === 'am'
+                ? 'ይህ ዘመቻ ተዘግቷል። አዲስ ዕጣዎች አይሰጡም።'
+                : 'This campaign is closed to new entries. Confirmed entries remain recorded for draw verification.'}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-xs">
+          <Ticket className="mx-auto h-9 w-9 text-slate-300" />
+          <div className="mt-2 text-sm font-bold text-slate-900">
+            {lang === 'am'
+              ? 'በአሁኑ ጊዜ ንቁ የዕጣ ዘመቻ የለም'
+              : 'No active lottery campaign right now'}
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            {lang === 'am'
+              ? 'የተመዘገበ ዘመቻ ሲጀመር በተከፈለ ወንበር መሰረት ዕጣዎች እዚህ ይታያሉ።'
+              : 'Once an authorized campaign begins, every confirmed seat payment creates a verified entry here.'}
+          </p>
+        </div>
+      )}
+
+      {/* Active Campaign Entries */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900">
+            {lang === 'am' ? 'የዘመቻ ዕጣ ቁጥሮች' : 'Your Confirmed Entries'}
+          </h3>
+          <span className="text-xs font-semibold text-slate-400">
+            {active ? activeEntries.length : (data?.entries.length ?? 0)}
+          </span>
+        </div>
+
+        {(active ? activeEntries : data?.entries ?? []).length === 0 ? (
+          <div className="py-6 text-center">
+            <CheckCircle2 className="mx-auto h-8 w-8 text-slate-200" />
+            <p className="mt-2 text-xs text-slate-500">
+              {lang === 'am'
+                ? 'ገና የዘመቻ ዕጣ ቁጥር የለዎትም። በAddisPay ወንበር ሲከፍሉ በቀጥታ ይፈጠራል።'
+                : 'No entries issued yet. Complete an AddisPay seat payment during an active campaign to earn entries.'}
             </p>
           </div>
         ) : (
-          <div className="mt-2 divide-y divide-slate-100">
-            {travels.map((t) => (
-              <div key={t.id} className="flex items-center justify-between py-2.5 text-sm">
-                <span className="font-medium text-slate-800">
-                  Fare · {t.driver.fullName}
-                </span>
-                <span className="font-bold text-amber-600">
-                  +{t.coinsEarned} coin
-                </span>
-              </div>
+          <div className="mt-3 space-y-2.5">
+            {(active ? activeEntries : data?.entries ?? []).map((entry) => (
+              <EntryItemCard
+                key={entry.publicEntryNumber}
+                entry={entry}
+                lang={lang}
+              />
             ))}
           </div>
         )}
       </div>
+
+      {/* Past Campaign Entries */}
+      {active && pastEntries.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <h3 className="text-sm font-bold text-slate-900">
+            {tr(lang, 'Past Campaign Entries')}
+          </h3>
+          <div className="mt-3 space-y-2.5">
+            {pastEntries.map((entry) => (
+              <EntryItemCard
+                key={entry.publicEntryNumber}
+                entry={entry}
+                lang={lang}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EntryItemCard({
+  entry,
+  lang,
+}: {
+  entry: PassengerEntriesResponse['entries'][number];
+  lang: Lang;
+}) {
+  return (
+    <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-sm font-extrabold text-[#0B2239]">
+          {entry.publicEntryNumber}
+        </span>
+        <EntryStatusBadge status={entry.status} lang={lang} />
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-y-1 text-[11px] text-slate-600">
+        <div>
+          <span className="text-slate-400">
+            {lang === 'am' ? 'ቀን: ' : 'Date: '}
+          </span>
+          {formatAddisDate(entry.issuedAt, lang)}
+        </div>
+        <div className="text-right">
+          <span className="text-slate-400">
+            {lang === 'am' ? 'ወንበሮች: ' : 'Seats: '}
+          </span>
+          {entry.seatsInPurchase}
+          {entry.seatNumber ? ` (#${entry.seatNumber})` : ''}
+        </div>
+        {entry.paymentReference && (
+          <div className="col-span-2 truncate font-mono text-[10px] text-slate-500">
+            Ref: {entry.paymentReference}
+          </div>
+        )}
+      </div>
+      {entry.status === 'INVALIDATED' && entry.invalidationReason && (
+        <div className="mt-2 flex items-start gap-1.5 rounded-xl bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
+          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{entry.invalidationReason}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -466,28 +616,6 @@ function SummaryCard({
       <Icon className="mx-auto h-5 w-5 text-[#FDB82B]" />
       <div className="mt-1.5 text-[11px] font-semibold text-slate-500">{label}</div>
       <div className="mt-0.5 text-sm font-extrabold text-slate-900">{value}</div>
-    </div>
-  );
-}
-
-function EarnRow({
-  icon: Icon,
-  title,
-  desc,
-}: {
-  icon: typeof Car;
-  title: string;
-  desc: string;
-}) {
-  return (
-    <div className="flex items-start gap-3">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-[#FDB82B]">
-        <Icon className="h-4.5 w-4.5" />
-      </div>
-      <div>
-        <div className="font-bold text-slate-900">{title}</div>
-        <div className="text-xs text-slate-500">{desc}</div>
-      </div>
     </div>
   );
 }

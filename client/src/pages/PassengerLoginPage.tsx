@@ -1,4 +1,4 @@
-import { ArrowLeft, Languages } from 'lucide-react';
+import { ArrowLeft, KeyRound, Languages } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { apiRequest, setPassengerToken, tr } from '../lib/api';
 import type { Lang, PassengerProfile } from '../types';
@@ -16,17 +16,20 @@ export function PassengerLoginPage({
   onGoHome,
   onAuthenticated,
 }: PassengerLoginPageProps) {
+  const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const cleanPhoneDigits = phone.replace(/\D/g, '').replace(/^(251|0)/, '');
-  const isFormValid = /^[97]\d{8}$/.test(cleanPhoneDigits);
+  const isPhoneValid = /^[97]\d{8}$/.test(cleanPhoneDigits);
+  const isCodeValid = /^\d{6}$/.test(code.trim());
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function requestOtp() {
     setError(null);
-    if (!isFormValid) {
+    if (!isPhoneValid) {
       setError(
         lang === 'am'
           ? 'ትክክለኛ የስልክ ቁጥር ያስገቡ (09xxxxxxxx ወይም 07xxxxxxxx)።'
@@ -38,18 +41,57 @@ export function PassengerLoginPage({
     setBusy(true);
     try {
       const res = await apiRequest<{
+        ok: boolean;
+        phone: string;
+        devOtp?: string;
+      }>('/passenger/auth/request-otp', {
+        method: 'POST',
+        body: JSON.stringify({ phone: cleanPhoneDigits }),
+      });
+      setDevOtpHint(res.devOtp ?? null);
+      setStep('otp');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not send verification code.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRequestOtp(e: FormEvent) {
+    e.preventDefault();
+    await requestOtp();
+  }
+
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!isCodeValid) {
+      setError(
+        lang === 'am'
+          ? 'ባለ 6 አሃዝ የማረጋገጫ ኮድ ያስገቡ።'
+          : 'Enter the 6-digit verification code.',
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
         token: string;
         passenger: PassengerProfile;
-      }>('/passenger/auth/login', {
+      }>('/passenger/auth/verify-otp', {
         method: 'POST',
         body: JSON.stringify({
           phone: cleanPhoneDigits,
+          code: code.trim(),
         }),
       });
       setPassengerToken(res.token);
       onAuthenticated(res.passenger);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed.');
+      setError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
       setBusy(false);
     }
@@ -83,9 +125,13 @@ export function PassengerLoginPage({
             {tr(lang, 'Log In')}
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            {lang === 'am'
-              ? 'ቀደም ሲል ክፍያ የፈጸሙበትን ስልክ ቁጥር ያስገቡ። አዲስ ከሆኑ ታክሲ ሲከፍሉ በቀጥታ ይመዘገባሉ።'
-              : 'Sign in with the phone number you used when paying a fare. New riders register automatically on first payment.'}
+            {step === 'phone'
+              ? lang === 'am'
+                ? 'የጉዞ ታሪክዎን እና ዕጣዎችዎን ለማየት ስልክ ቁጥርዎን ያስገቡና በSMS የሚላከውን ኮድ ያረጋግጡ።'
+                : 'Enter the phone number you used when paying a fare. We will send a 6-digit OTP to access your trip history and entries.'
+              : lang === 'am'
+                ? `ወደ +251${cleanPhoneDigits} የተላከውን ባለ 6 አሃዝ ኮድ ያስገቡ።`
+                : `Enter the 6-digit verification code sent to +251${cleanPhoneDigits}.`}
           </p>
 
           {error && (
@@ -94,43 +140,108 @@ export function PassengerLoginPage({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-slate-600">
-                {tr(lang, 'Phone Number')}
-              </label>
-              <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 focus-within:border-[#FDB82B]">
-                <span className="text-sm font-semibold text-slate-800">
-                  +251
-                </span>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="09xxxxxxxx"
-                  className="w-full bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                />
-              </div>
+          {devOtpHint && step === 'otp' && (
+            <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+              {lang === 'am' ? 'የሙከራ ኮድ (Dev OTP):' : 'Verification OTP:'}{' '}
+              <span className="font-mono text-sm font-extrabold">{devOtpHint}</span>
             </div>
+          )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className={`mt-2 w-full rounded-xl py-3.5 text-sm font-bold transition ${
-                isFormValid
-                  ? 'bg-[#FDB82B] text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]'
-                  : 'bg-[#CBD2DC] text-slate-800 hover:bg-[#bfc7d3]'
-              } disabled:opacity-60`}
-            >
-              {busy
-                ? lang === 'am'
-                  ? 'በመግባት ላይ...'
-                  : 'Signing in...'
-                : tr(lang, 'Log In')}
-            </button>
-          </form>
+          {step === 'phone' ? (
+            <form onSubmit={handleRequestOtp} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-600">
+                  {tr(lang, 'Phone Number')}
+                </label>
+                <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 focus-within:border-[#FDB82B]">
+                  <span className="text-sm font-semibold text-slate-800">
+                    +251
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="09xxxxxxxx"
+                    className="w-full bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className={`mt-2 w-full rounded-xl py-3.5 text-sm font-bold transition ${
+                  isPhoneValid
+                    ? 'bg-[#FDB82B] text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]'
+                    : 'bg-[#CBD2DC] text-slate-800 hover:bg-[#bfc7d3]'
+                } disabled:opacity-60`}
+              >
+                {busy ? tr(lang, 'Sending OTP...') : tr(lang, 'Send OTP')}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-600">
+                  {tr(lang, 'Enter 6-digit verification code')}
+                </label>
+                <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 focus-within:border-[#FDB82B]">
+                  <KeyRound className="h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoComplete="one-time-code"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="w-full bg-transparent font-mono text-base font-bold tracking-widest text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className={`mt-2 w-full rounded-xl py-3.5 text-sm font-bold transition ${
+                  isCodeValid
+                    ? 'bg-[#FDB82B] text-[#2B1D00] shadow-xs hover:bg-[#f0aa1e]'
+                    : 'bg-[#CBD2DC] text-slate-800 hover:bg-[#bfc7d3]'
+                } disabled:opacity-60`}
+              >
+                {busy
+                  ? tr(lang, 'Verifying...')
+                  : tr(lang, 'Verify & Continue')}
+              </button>
+
+              <div className="flex items-center justify-between pt-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setStep('phone');
+                    setCode('');
+                    setError(null);
+                    setDevOtpHint(null);
+                  }}
+                  className="text-slate-600 hover:text-slate-900 hover:underline"
+                >
+                  {tr(lang, 'Change phone number')}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void requestOtp()}
+                  className="text-[#D99B00] hover:underline"
+                >
+                  {tr(lang, 'Resend OTP')}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </div>

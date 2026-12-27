@@ -17,6 +17,7 @@ class _SignupScreenState extends State<SignupScreen> {
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
+  final _seatCountCtrl = TextEditingController();
   final _plateCtrl = TextEditingController();
   final _agentCtrl = TextEditingController();
   String? _carModel;
@@ -27,6 +28,7 @@ class _SignupScreenState extends State<SignupScreen> {
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _pinCtrl.dispose();
+    _seatCountCtrl.dispose();
     _plateCtrl.dispose();
     _agentCtrl.dispose();
     super.dispose();
@@ -36,6 +38,7 @@ class _SignupScreenState extends State<SignupScreen> {
     final name = _nameCtrl.text.trim();
     final phone = normalizePhone(_phoneCtrl.text);
     final pin = _pinCtrl.text.trim();
+    final seatCount = int.tryParse(_seatCountCtrl.text.trim());
     final plate = _plateCtrl.text.trim();
 
     if (name.length < 2) {
@@ -56,6 +59,10 @@ class _SignupScreenState extends State<SignupScreen> {
       widget.controller.showToast('Select your car model.');
       return;
     }
+    if (seatCount == null || seatCount < 1 || seatCount > 60) {
+      widget.controller.showToast('Enter number of passenger seats (1–60).');
+      return;
+    }
     if (plate.length < 3) {
       widget.controller.showToast('Enter your plate number.');
       return;
@@ -66,6 +73,7 @@ class _SignupScreenState extends State<SignupScreen> {
       phone: phone,
       pin: pin,
       carModel: _carModel!,
+      seatCount: seatCount,
       plateNumber: plate,
       agentCode: _agentCtrl.text,
     );
@@ -151,7 +159,24 @@ class _SignupScreenState extends State<SignupScreen> {
             items: kCarModels
                 .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                 .toList(),
-            onChanged: (v) => setState(() => _carModel = v),
+            onChanged: (v) {
+              setState(() {
+                _carModel = v;
+                if (v != null) {
+                  _seatCountCtrl.text = seatCountForCarModel(v).toString();
+                }
+              });
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _seatCountCtrl,
+            keyboardType: TextInputType.number,
+            maxLength: 2,
+            decoration: const InputDecoration(
+              counterText: '',
+              hintText: 'Number of Seats (e.g. 3, 4, 12, 20)',
+            ),
           ),
           const SizedBox(height: 12),
           TextField(

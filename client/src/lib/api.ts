@@ -1,4 +1,5 @@
 import type { Lang, OrderVerificationResponse } from '../types';
+import { formatEthiopianDateTime } from './ethiopianCalendar';
 
 const PASSENGER_TOKEN_KEY = 'tarifpay_passenger_token';
 const LEGACY_MINIAPP_TOKEN_KEY = 'tarifpay_miniapp_token';
@@ -294,13 +295,10 @@ export function formatEtb(value: number): string {
   });
 }
 
-export function formatAddisDate(iso: string): string {
-  return new Date(iso).toLocaleString('en-GB', {
-    timeZone: 'Africa/Addis_Ababa',
-    hour12: false,
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+export function formatAddisDate(iso: string, lang?: Lang): string {
+  const resolvedLang: Lang =
+    lang ?? (safeStorageGet('tarifpay_lang') === 'am' ? 'am' : 'en');
+  return formatEthiopianDateTime(iso, resolvedLang);
 }
 
 export function spaceCode(code: string): string {
@@ -322,7 +320,6 @@ const AM_STRINGS: Record<string, string> = {
   Download: 'አውርድ',
   'Open app': 'መተግበሪያ ክፈት',
   'Built for AddisPay & everyday rides': 'ለAddisPay እና ለዕለታዊ ጉዞ የተሰራ',
-  'Built for Telebirr & everyday rides': 'ለAddisPay እና ለዕለታዊ ጉዞ የተሰራ',
   'Pay fares.': 'ክፍያ ይክፈሉ።',
   'Pick seats.': 'መቀመጫ ይምረጡ።',
   'Ride simple.': 'በቀላሉ ይጓዙ።',
@@ -354,7 +351,6 @@ const AM_STRINGS: Record<string, string> = {
   'Driver ID (e.g. 380058 or TP-380058)':
     'የአሽከርካሪ መለያ (ለምሳሌ 380058)',
   'Scan QR Sticker': 'QR ተለጣፊ ይቃኙ',
-  'Scan Telebirr QR Sticker': 'የAddisPay QR ተለጣፊ ይቃኙ',
   Profile: 'መገለጫ',
   'Leave Trip': 'ጉዞ ውጣ',
   'Driver ID': 'የአሽከርካሪ መለያ',
@@ -362,7 +358,7 @@ const AM_STRINGS: Record<string, string> = {
   'Pay Fare': 'ክፍያ ይፈጽሙ',
   'Plays out loud on the driver’s phone': 'በሽፌሩ ስልክ ላይ በድምፅ ይሰማል',
   'Passenger Profile': 'የተሳፋሪ መገለጫ',
-  'TarifPay Coin': 'TarifPay ኮይን',
+  'My Entries': 'ዕጣዎቼ',
   Dashboard: 'ዳሽቦርድ',
   Logout: 'ይውጡ',
   'Travel History': 'የጉዞ ታሪክ',
@@ -377,9 +373,11 @@ const AM_STRINGS: Record<string, string> = {
   'Recent Travels': 'የቅርብ ጊዜ ጉዞዎች',
   'No travel history yet.': 'ገና የጉዞ ታሪክ የለም።',
   'View Full History': 'ሙሉ ታሪክ ይመልከቱ',
-  'Ways to use your TarifPay coin': 'የTarifPay ኮይን አጠቃቀም',
-  'How to earn': 'እንዴት ማግኘት ይቻላል',
   Activity: 'እንቅስቃሴ',
+  'Active Campaign': 'ንቁ ዘመቻ',
+  'Valid Entries': 'ትክክለኛ ዕጣዎች',
+  'Closing Date': 'የመዝጊያ ቀን',
+  'Past Campaign Entries': 'ያለፉ የዘመቻ ዕጣዎች',
   Seat: 'መቀመጫ',
   AMOUNT: 'መጠን',
   PAY: 'ልክፈል',

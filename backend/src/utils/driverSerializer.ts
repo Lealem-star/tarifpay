@@ -5,19 +5,67 @@ export function normalizePhone(raw: string): string {
   return digits;
 }
 
-export function getSeatCountForCarModel(carModel: string): number {
+export const ALLOWED_CAR_MODELS = [
+  'Bajaji',
+  'Lada',
+  'Taxi',
+  'Meter Taxi',
+  'Dolphin',
+  'Abadula',
+  'Bus',
+] as const;
+
+export type AllowedCarModel = (typeof ALLOWED_CAR_MODELS)[number];
+
+/**
+ * Normalizes car model names (including legacy labels) into one of the 7 canonical values.
+ */
+export function normalizeCarModel(raw: string): AllowedCarModel | null {
+  const n = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (n === 'bajaji' || n === 'bajaj' || n.includes('bajaj') || n.includes('tripod')) {
+    return 'Bajaji';
+  }
+  if (n === 'lada') return 'Lada';
+  if (n === 'meter taxi' || n.includes('meter taxi')) return 'Meter Taxi';
+  if (n === 'taxi' || n.includes('special taxi')) return 'Taxi';
+  if (n === 'dolphin' || n.includes('dolphin')) return 'Dolphin';
+  if (n === 'abadula' || n === 'abadulla' || n.includes('abadul')) return 'Abadula';
+  if (n === 'bus' || n.includes('bus')) return 'Bus';
+  if (n.includes('toyota 5l')) return 'Dolphin';
+  return null;
+}
+
+export function getSeatCountForCarModel(
+  carModel: string,
+  explicitSeatCount?: number | null,
+): number {
+  if (
+    typeof explicitSeatCount === 'number' &&
+    Number.isInteger(explicitSeatCount) &&
+    explicitSeatCount >= 1 &&
+    explicitSeatCount <= 60
+  ) {
+    return explicitSeatCount;
+  }
   const normalized = carModel.trim().toLowerCase();
   if (normalized.includes('bajaj') || normalized.includes('tripod')) return 3;
-  if (normalized.includes('meter taxi') || normalized.includes('special taxi')) return 5;
+  if (
+    normalized === 'lada' ||
+    normalized === 'taxi' ||
+    normalized.includes('meter taxi') ||
+    normalized.includes('special taxi')
+  ) {
+    return 4;
+  }
   if (normalized.includes('bus')) return 20;
   if (
     normalized.includes('toyota 5l') ||
     normalized.includes('dolphin') ||
-    normalized.includes('abadulla')
+    normalized.includes('abadul')
   ) {
     return 12;
   }
-  return 5;
+  return 4;
 }
 
 export function createEmptySeatsJson(seatCount: number): string {
@@ -78,7 +126,7 @@ export function decodeOrderSeatsAndStop(
       }
     }
     const seatNumbers: number[] = [];
-    for (let i = 1; i <= 40; i++) {
+    for (let i = 1; i <= 60; i++) {
       if ((mask & (1n << BigInt(i - 1))) !== 0n) {
         seatNumbers.push(i);
       }
@@ -101,9 +149,13 @@ export function serializeDriver(driver: Driver) {
     fullName: driver.fullName,
     phone: driver.phone,
     carModel: driver.carModel,
+    seatCount: driver.seatCount,
     plateNumber: driver.plateNumber,
     agentCode: driver.agentCode,
     isVerified: driver.isVerified,
+    isSuspended: driver.isSuspended,
+    suspendedReason: driver.suspendedReason ?? null,
+    suspendedAt: driver.suspendedAt ? driver.suspendedAt.toISOString() : null,
     paymentMode: driver.paymentMode,
     offlinePayments: driver.offlinePayments,
     voiceEnabled: driver.voiceEnabled,
@@ -116,6 +168,12 @@ export function serializeDriver(driver: Driver) {
     totalPassengers: driver.totalPassengers,
     totalTrips: driver.totalTrips,
     activeRouteId: driver.activeRouteId,
+    payoutAccountType: driver.payoutAccountType ?? null,
+    payoutAccountNumber: driver.payoutAccountNumber ?? null,
+    payoutAccountName: driver.payoutAccountName ?? null,
+    payoutUpdatedAt: driver.payoutUpdatedAt
+      ? driver.payoutUpdatedAt.toISOString()
+      : null,
     createdAt: driver.createdAt.toISOString(),
   };
 }
@@ -155,14 +213,53 @@ export function serializeTrip(trip: Trip) {
 }
 
 export function serializeTransaction(tx: Transaction) {
+  const gross =
+    tx.grossAmount !== null && tx.grossAmount !== undefined
+      ? Number(tx.grossAmount)
+      : Number(tx.amount);
   return {
     id: tx.id,
     tripId: tx.tripId,
     type: tx.type,
     status: tx.status,
     amount: Number(tx.amount),
+    grossAmount: gross,
+    commissionAmount:
+      tx.commissionAmount !== null && tx.commissionAmount !== undefined
+        ? Number(tx.commissionAmount)
+        : 0,
+    addispayShareAmount:
+      tx.addispayShareAmount !== null && tx.addispayShareAmount !== undefined
+        ? Number(tx.addispayShareAmount)
+        : 0,
+    tarifpayShareAmount:
+      tx.tarifpayShareAmount !== null && tx.tarifpayShareAmount !== undefined
+        ? Number(tx.tarifpayShareAmount)
+        : 0,
+    commissionPercentApplied:
+      tx.commissionPercentApplied !== null &&
+      tx.commissionPercentApplied !== undefined
+        ? Number(tx.commissionPercentApplied)
+        : 0,
+    addispaySharePercentApplied:
+      tx.addispaySharePercentApplied !== null &&
+      tx.addispaySharePercentApplied !== undefined
+        ? Number(tx.addispaySharePercentApplied)
+        : 0,
+    tarifpaySharePercentApplied:
+      tx.tarifpaySharePercentApplied !== null &&
+      tx.tarifpaySharePercentApplied !== undefined
+        ? Number(tx.tarifpaySharePercentApplied)
+        : 0,
     seatNumber: tx.seatNumber,
     reference: tx.reference,
+    idempotencyKey: tx.idempotencyKey ?? null,
+    balanceRestoredAt: tx.balanceRestoredAt
+      ? tx.balanceRestoredAt.toISOString()
+      : null,
+    failureReason: tx.failureReason ?? null,
+    processedAt: tx.processedAt ? tx.processedAt.toISOString() : null,
+    completedAt: tx.completedAt ? tx.completedAt.toISOString() : null,
     createdAt: tx.createdAt.toISOString(),
   };
 }

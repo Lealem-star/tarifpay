@@ -1,6 +1,6 @@
 import { Camera, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { extractDriverCodeFromQr } from '../../lib/telebirrBridge';
+import { extractDriverCodeFromQr } from '../../lib/qr';
 
 interface QrScannerModalProps {
   open: boolean;
@@ -36,7 +36,7 @@ export function QrScannerModal({
       !window.BarcodeDetector
     ) {
       setError(
-        'Camera QR detection is not supported in this browser. Enter the 6-digit Driver ID below or open inside Telebirr SuperApp.',
+        'Camera QR detection is not supported in this browser. Enter the 6-digit Driver ID below.',
       );
       return;
     }

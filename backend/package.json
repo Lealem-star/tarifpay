@@ -10,13 +10,15 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
+    "test": "tsx --test tests/stage_d_financial.test.ts",
+    "test:live": "tsx --test tests/live_tidb_integration.test.ts",
     "postinstall": "prisma generate",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
-    "sms:test": "tsx src/scripts/testGeezSms.ts"
+    "admin:create-super": "tsx src/scripts/createSuperAdmin.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

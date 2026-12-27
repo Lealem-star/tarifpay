@@ -18,7 +18,6 @@ import {
   tr,
   verifyPaymentOrder,
 } from '../../lib/api';
-import { hideNativeLoading, showNativeLoading } from '../../lib/telebirrBridge';
 import type {
   DriverLookupResponse,
   Lang,
@@ -34,7 +33,13 @@ interface PaymentSheetProps {
   initialFullName?: string | null;
   initialPhone?: string | null;
   onClose: () => void;
-  onPaid: (coinsEarned: number) => void;
+  onPaid: (
+    campaignEntries: Array<{
+      publicEntryNumber: string;
+      status: string;
+      seatNumber: number | null;
+    }>,
+  ) => void;
   onError: (msg: string) => void;
 }
 
@@ -139,7 +144,7 @@ export function PaymentSheet({
         savePendingOrder(null);
         setActiveOrder(null);
         setPhase('form');
-        onPaid(check.coinsEarned || 10);
+        onPaid(check.campaignEntries ?? []);
         return;
       }
 
@@ -190,7 +195,6 @@ export function PaymentSheet({
 
     inFlightRef.current = true;
     setBusy(true);
-    showNativeLoading(tr(lang, 'Processing...'));
 
     try {
       const returnUrl =
@@ -232,8 +236,6 @@ export function PaymentSheet({
         createdAt: Date.now(),
       });
 
-      hideNativeLoading();
-
       if (order.mode === 'live' && order.checkoutUrl) {
         setPhase('live_checkout');
         window.open(order.checkoutUrl, '_blank', 'noopener,noreferrer');
@@ -242,7 +244,6 @@ export function PaymentSheet({
 
       setPhase('sandbox_confirm');
     } catch (err) {
-      hideNativeLoading();
       onError(
         err instanceof Error ? err.message : 'Payment failed. Please try again.',
       );

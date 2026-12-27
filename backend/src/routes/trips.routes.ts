@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { evaluateAndIssueDriverTripEntryInTx } from '../services/campaign.service';
 import {
   createEmptySeatsJson,
   getSeatCountForCarModel,
@@ -18,7 +19,7 @@ tripsRouter.use(requireAuth);
 
 const paySchema = z
   .object({
-    seatNumber: z.coerce.number().int().min(1).max(40).optional(),
+    seatNumber: z.coerce.number().int().min(1).max(60).optional(),
     amount: z.coerce.number().positive('Enter an amount above 0.').optional(),
   })
   .refine((v) => v.seatNumber !== undefined || v.amount !== undefined, {
@@ -43,7 +44,7 @@ tripsRouter.post(
       return;
     }
 
-    const seatCount = getSeatCountForCarModel(driver.carModel);
+    const seatCount = getSeatCountForCarModel(driver.carModel, driver.seatCount);
     const created = await prisma.trip.create({
       data: {
         driverId: driver.id,
@@ -61,35 +62,72 @@ tripsRouter.post(
 tripsRouter.post(
   '/active/finish',
   asyncHandler(async (req, res) => {
+    const { updatedDriver, campaignVerification } = await prisma.$transaction(
+      async (tx) => {
+        const active = await tx.trip.findFirst({
+          where: { driverId: req.driverId!, status: 'ACTIVE' },
+          orderBy: { startedAt: 'desc' },
+        });
+
+        if (!active) {
+          throw new HttpError(400, 'No active trip to finish.');
+        }
+
+        const [, driver] = await Promise.all([
+          tx.trip.update({
+            where: { id: active.id },
+            data: {
+              status: 'FINISHED',
+              finishedAt: new Date(),
+            },
+          }),
+          tx.driver.update({
+            where: { id: req.driverId! },
+            data: {
+              totalTrips: { increment: 1 },
+            },
+          }),
+        ]);
+
+        const verification = await evaluateAndIssueDriverTripEntryInTx(
+          tx,
+          active.id,
+        );
+
+        return { updatedDriver: driver, campaignVerification: verification };
+      },
+      { maxWait: 20000, timeout: 45000 },
+    );
+
+    res.json({
+      driver: serializeDriver(updatedDriver),
+      activeTrip: null,
+      campaignEntry: campaignVerification,
+    });
+  }),
+);
+
+tripsRouter.post(
+  '/active/cancel',
+  asyncHandler(async (req, res) => {
     const active = await prisma.trip.findFirst({
       where: { driverId: req.driverId!, status: 'ACTIVE' },
       orderBy: { startedAt: 'desc' },
     });
 
     if (!active) {
-      throw new HttpError(400, 'No active trip to finish.');
+      throw new HttpError(400, 'No active trip to cancel.');
     }
 
-    const [, updatedDriver] = await prisma.$transaction([
-      prisma.trip.update({
-        where: { id: active.id },
-        data: {
-          status: 'FINISHED',
-          finishedAt: new Date(),
-        },
-      }),
-      prisma.driver.update({
-        where: { id: req.driverId! },
-        data: {
-          totalTrips: { increment: 1 },
-        },
-      }),
-    ]);
-
-    res.json({
-      driver: serializeDriver(updatedDriver),
-      activeTrip: null,
+    await prisma.trip.update({
+      where: { id: active.id },
+      data: {
+        status: 'CANCELLED',
+        finishedAt: new Date(),
+      },
     });
+
+    res.json({ ok: true, activeTrip: null });
   }),
 );
 

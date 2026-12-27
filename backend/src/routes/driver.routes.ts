@@ -1,14 +1,28 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { LanguageCode, PaymentViewMode, ThemePreference } from '@prisma/client';
+import {
+  LanguageCode,
+  OtpPurpose,
+  PaymentViewMode,
+  ThemePreference,
+} from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { authRateLimiter } from '../middleware/rateLimit';
+import { recordAuditLog } from '../services/auditLog.service';
 import { subscribeDriverEvents } from '../services/driverEvents.service';
 import {
+  exposeDevOtp,
+  issueOtp,
+  verifyLatestOtp,
+} from '../services/otp.service';
+import {
+  ALLOWED_CAR_MODELS,
   getSeatCountForCarModel,
+  normalizeCarModel,
   parseSeatsJson,
   serializeDriver,
 } from '../utils/driverSerializer';
@@ -20,7 +34,28 @@ driverRouter.use(requireAuth);
 
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
-  carModel: z.string().trim().min(1, 'Select your car model.').max(64),
+  carModel: z
+    .string()
+    .trim()
+    .min(1, 'Select your car model.')
+    .max(64)
+    .transform((v, ctx) => {
+      const normalized = normalizeCarModel(v);
+      if (!normalized) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Select a valid car model: ${ALLOWED_CAR_MODELS.join(', ')}.`,
+        });
+        return z.NEVER;
+      }
+      return normalized;
+    }),
+  seatCount: z.coerce
+    .number()
+    .int('Number of seats must be a whole number.')
+    .min(1, 'Number of seats must be at least 1.')
+    .max(60, 'Number of seats cannot exceed 60.')
+    .optional(),
   plateNumber: z
     .string()
     .trim()
@@ -41,6 +76,26 @@ const updateSettingsSchema = z.object({
   nextStopEnabled: z.boolean().optional(),
   theme: z.nativeEnum(ThemePreference).optional(),
   language: z.nativeEnum(LanguageCode).optional(),
+});
+
+const requestPayoutOtpSchema = z.object({
+  pin: z.string().regex(/^\d{6}$/, 'Enter your 6-digit PIN.'),
+});
+
+const updatePayoutAccountSchema = z.object({
+  payoutAccountType: z.enum(['TELEBIRR', 'CBE', 'CBE_BIRR', 'BANK']),
+  payoutAccountNumber: z
+    .string()
+    .trim()
+    .min(6, 'Enter a valid account or wallet number.')
+    .max(64),
+  payoutAccountName: z
+    .string()
+    .trim()
+    .min(2, 'Enter the account holder full name.')
+    .max(120),
+  pin: z.string().regex(/^\d{6}$/, 'Enter your 6-digit PIN.'),
+  otpCode: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit OTP code.'),
 });
 
 const FALLBACK_TOP_DRIVERS = [
@@ -97,13 +152,29 @@ driverRouter.patch(
   '/profile',
   asyncHandler(async (req, res) => {
     const input = updateProfileSchema.parse(req.body);
+    const existingDriver = await prisma.driver.findUnique({
+      where: { id: req.driverId! },
+      select: { carModel: true, seatCount: true },
+    });
+    const resolvedSeatCount =
+      input.seatCount !== undefined
+        ? input.seatCount
+        : existingDriver && existingDriver.carModel === input.carModel
+          ? existingDriver.seatCount
+          : getSeatCountForCarModel(input.carModel);
+
     const updated = await prisma.driver.update({
       where: { id: req.driverId! },
-      data: input,
+      data: {
+        fullName: input.fullName,
+        carModel: input.carModel,
+        seatCount: resolvedSeatCount,
+        plateNumber: input.plateNumber,
+      },
     });
 
-    // Resize active trip seat map if vehicle type changed
-    const newSeatCount = getSeatCountForCarModel(updated.carModel);
+    // Resize active trip seat map if vehicle type or seat count changed
+    const newSeatCount = getSeatCountForCarModel(updated.carModel, updated.seatCount);
     const activeTrip = await prisma.trip.findFirst({
       where: { driverId: updated.id, status: 'ACTIVE' },
       orderBy: { startedAt: 'desc' },
@@ -145,6 +216,101 @@ driverRouter.patch(
       data: input,
     });
     res.json({ driver: serializeDriver(updated) });
+  }),
+);
+
+/**
+ * Step 1 to set/change driver payout account: verifies driver PIN and sends OTP.
+ */
+driverRouter.post(
+  '/payout-account/request-otp',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    const { pin } = requestPayoutOtpSchema.parse(req.body);
+    const driver = await prisma.driver.findUnique({ where: { id: req.driverId! } });
+    if (!driver || driver.isSuspended) {
+      throw new HttpError(403, 'Driver account is unavailable.');
+    }
+    const pinOk = await bcrypt.compare(pin, driver.pinHash);
+    if (!pinOk) {
+      recordAuditLog({
+        actorType: 'DRIVER',
+        actorId: driver.driverCode,
+        action: 'PAYOUT_OTP_PIN_FAILED',
+        status: 'FAILURE',
+        req,
+      });
+      throw new HttpError(401, 'Incorrect PIN.');
+    }
+
+    const code = await issueOtp(
+      driver.phone,
+      OtpPurpose.PAYOUT_ACCOUNT_CHANGE,
+      driver.phone,
+    );
+
+    recordAuditLog({
+      actorType: 'DRIVER',
+      actorId: driver.driverCode,
+      action: 'PAYOUT_OTP_REQUESTED',
+      status: 'SUCCESS',
+      req,
+    });
+
+    res.json({
+      ok: true,
+      message: 'Verification OTP sent to your registered phone.',
+      ...(exposeDevOtp ? { devOtp: code } : {}),
+    });
+  }),
+);
+
+/**
+ * Step 2 to set/change driver payout account: verifies PIN + OTP before saving destination.
+ */
+driverRouter.patch(
+  '/payout-account',
+  asyncHandler(async (req, res) => {
+    const input = updatePayoutAccountSchema.parse(req.body);
+    const driver = await prisma.driver.findUnique({ where: { id: req.driverId! } });
+    if (!driver || driver.isSuspended) {
+      throw new HttpError(403, 'Driver account is unavailable.');
+    }
+
+    const pinOk = await bcrypt.compare(input.pin, driver.pinHash);
+    if (!pinOk) {
+      throw new HttpError(401, 'Incorrect PIN.');
+    }
+
+    await verifyLatestOtp(
+      driver.phone,
+      OtpPurpose.PAYOUT_ACCOUNT_CHANGE,
+      input.otpCode,
+    );
+
+    const updated = await prisma.driver.update({
+      where: { id: driver.id },
+      data: {
+        payoutAccountType: input.payoutAccountType,
+        payoutAccountNumber: input.payoutAccountNumber,
+        payoutAccountName: input.payoutAccountName,
+        payoutUpdatedAt: new Date(),
+      },
+    });
+
+    recordAuditLog({
+      actorType: 'DRIVER',
+      actorId: driver.driverCode,
+      action: 'DRIVER_PAYOUT_ACCOUNT_UPDATED',
+      status: 'SUCCESS',
+      req,
+      details: `${input.payoutAccountType} account updated`,
+    });
+
+    res.json({
+      ok: true,
+      driver: serializeDriver(updated),
+    });
   }),
 );
 

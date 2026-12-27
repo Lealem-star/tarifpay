@@ -1,27 +1,22 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Bell,
+  Building2,
+  CarFront,
   CheckCircle2,
-  Coins,
-  Compass,
+  ChevronDown,
   Download,
-  Languages,
+  Landmark,
   MapPin,
   Menu,
-  QrCode,
   ShieldCheck,
-  Smartphone,
-  Sparkles,
-  Users,
-  Wallet,
-  Waves,
+  User,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
-import { LOGO_SRC, tr } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import type { Lang } from '../types';
 
-interface LandingPageProps {
+export interface LandingPageProps {
   lang: Lang;
   onToggleLang: () => void;
   onOpenApp: () => void;
@@ -30,14 +25,197 @@ interface LandingPageProps {
   onOpenDeleteAccount: () => void;
 }
 
-const NAV_LINKS: Array<{ id: string; label: string }> = [
-  { id: 'why-tarifpay', label: 'Features' },
-  { id: 'how-rides-work', label: 'How it works' },
-  { id: 'drivers-riders', label: 'Drivers & passengers' },
-  { id: 'bahir-dar-to-ethiopia', label: 'Rollout plan' },
-  { id: 'partners', label: 'Partners' },
-  { id: 'download', label: 'Download' },
+interface CampaignPrizeSummary {
+  participantType: 'PASSENGER' | 'DRIVER';
+  prizeName: string;
+  prizeDescription?: string | null;
+}
+
+interface PublicCampaignSummary {
+  id: string;
+  name: string;
+  code: string;
+  description?: string | null;
+  status: string;
+  startDate: string;
+  endDate: string;
+  durationDays?: number;
+  prizes?: CampaignPrizeSummary[];
+}
+
+interface PublicCampaignResponse {
+  activeCampaign: PublicCampaignSummary | null;
+  latestClosedCampaign?: PublicCampaignSummary | null;
+}
+
+interface FaqItem {
+  qEn: string;
+  qAm: string;
+  aEn: string;
+  aAm: string;
+}
+
+const BASE = import.meta.env.BASE_URL;
+
+const ASSETS = {
+  icon: `${BASE}tarifpay_icon.png`,
+  heroBg: `${BASE}images/hero-bahir-dar-transport.jpg`,
+  heroPhone: `${BASE}images/hero-phone-in-hand.png`,
+  badgeSecure: `${BASE}images/badge-secure-payments.png`,
+  badgeFast: `${BASE}images/badge-fast-easy.png`,
+  badgeTransport: `${BASE}images/badge-transport-options.png`,
+  badgeRewards: `${BASE}images/badge-exciting-rewards.png`,
+  badgePartners: `${BASE}images/badge-trusted-partners.png`,
+  badgeFaq: `${BASE}images/badge-faq.png`,
+  step1: `${BASE}images/step1-scan-qr-hand.jpg`,
+  step2: `${BASE}images/step2-payment-phone.jpeg`,
+  step3: `${BASE}images/step3-confirmation.jpeg`,
+  rewardsTrophy: `${BASE}images/rewards-trophy.jpg`,
+  rewardsCars: `${BASE}images/rewards-cars-banner.jpg`,
+  passengerPhoto: `${BASE}images/passenger-card-photo.jpg`,
+  driverPhoto: `${BASE}images/driver-card-photo.jpg`,
+  tanaBanner: `${BASE}images/bahir-dar-tana-hero.jpg`,
+  enqopaLogo: `${BASE}images/enqopa_logo.png`,
+};
+
+const FAQ_ITEMS: FaqItem[] = [
+  {
+    qEn: 'Do passengers need to download an app to pay?',
+    qAm: 'ተሳፋሪዎች ክፍያ ለመፈጸም መተግበሪያ ማውረድ ያስፈልጋቸዋል?',
+    aEn: 'No passenger app download is required. Scan the seat-back QR sticker or enter the Driver ID in your browser, pick your seat(s), and pay via AddisPay.',
+    aAm: 'አይፈልግም። ከወንበሩ ጀርባ ያለውን QR በመቃኘት ወይም የአሽከርካሪ መለያ በማስገባት በቀጥታ በብራውዘር መቀመጫ መርጠው በAddisPay መክፈል ይችላሉ።',
+  },
+  {
+    qEn: 'Which transport vehicles work on TarifPay?',
+    qAm: 'TarifPay የትኞቹን የትራንስፖርት አይነቶች ይደግፋል?',
+    aEn: 'TarifPay supports configured seat layouts for Bajaji, Lada, Taxi, Meter Taxi, Dolphin, Abadula, and Bus.',
+    aAm: 'TarifPay ለባጃጅ፣ ላዳ፣ ታክሲ፣ ሜትር ታክሲ፣ ዶልፊን፣ አባዱላ እና አውቶብስ የተዘጋጁ የመቀመጫ አቀማመጦችን ይደግፋል።',
+  },
+  {
+    qEn: 'Can I select or deselect multiple seats in one payment?',
+    qAm: 'በአንድ ክፍያ ከአንድ በላይ መቀመጫ መምረጥ ወይም መቀየር ይቻላል?',
+    aEn: 'Yes. Passengers can tap multiple available seats (or unselect a seat before paying) and settle them together with AddisPay.',
+    aAm: 'አዎ። ተሳፋሪዎች ብዙ ነፃ መቀመጫዎችን በመምረጥ ወይም ሳይከፍሉ በፊት በመቀየር ለሁሉም በአንድ ጊዜ በAddisPay መክፈል ይችላሉ።',
+  },
+  {
+    qEn: 'How do drivers verify paid seats?',
+    qAm: 'አሽከርካሪዎች የተከፈሉ መቀመጫዎችን እንዴት ያረጋግጣሉ?',
+    aEn: 'Once AddisPay confirms payment, the live seat map updates and the Driver App announces confirmation out loud in Amharic or English.',
+    aAm: 'AddisPay ክፍያውን ሲያረጋግጥ የመቀመጫ ካርታው በቀጥታ ይዘመናል እንዲሁም የአሽከርካሪው መተግበሪያ በአማርኛ ወይም በእንግሊዝኛ በድምፅ ያሳውቃል።',
+  },
+  {
+    qEn: 'How do Rewards Campaign entries work?',
+    qAm: 'የሽልማት ዘመቻ ዕጣዎች እንዴት ይሰላሉ?',
+    aEn: 'During an active, approved campaign, 1 successfully paid seat gives 1 passenger entry and 1 backend-verified completed trip gives 1 driver entry in separate draws.',
+    aAm: 'በንቁ ዘመቻ ወቅት 1 የተከፈለ መቀመጫ 1 የተሳፋሪ ዕጣ፣ በሲስተም የተረጋገጠ 1 ሙሉ መስመር ጉዞ ደግሞ 1 የአሽከርካሪ ዕጣ በተናጠል ዕጣ አወጣጥ ያስገኛል።',
+  },
 ];
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * Observes a container once via IntersectionObserver and fails open (always visible)
+ * if reduced motion is enabled, IntersectionObserver is unavailable, or an error occurs.
+ */
+function useRevealOnce<T extends HTMLElement>() {
+  const ref = useRef<T | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    if (!('IntersectionObserver' in window)) return true;
+    return prefersReducedMotion();
+  });
+
+  useEffect(() => {
+    if (visible) return;
+    const el = ref.current;
+    if (!el || typeof window === 'undefined' || !('IntersectionObserver' in window)) {
+      setVisible(true);
+      return;
+    }
+
+    try {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight * 0.96) {
+        setVisible(true);
+        return;
+      }
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              setVisible(true);
+              observer.disconnect();
+              break;
+            }
+          }
+        },
+        {
+          threshold: 0.05,
+          rootMargin: '0px 0px -30px 0px',
+        },
+      );
+
+      observer.observe(el);
+      return () => observer.disconnect();
+    } catch {
+      setVisible(true);
+      return undefined;
+    }
+  }, [visible]);
+
+  return { ref, visible };
+}
+
+function formatShortDate(iso: string, lang: Lang): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleDateString(lang === 'am' ? 'am-ET' : 'en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function SectionHeading({
+  titleEn,
+  accentEn,
+  titleAfterEn = '',
+  subtitleAm,
+}: {
+  titleEn: string;
+  accentEn?: string;
+  titleAfterEn?: string;
+  subtitleAm: string;
+}) {
+  return (
+    <div className="text-center">
+      <div className="mx-auto flex max-w-2xl items-center justify-center gap-4 px-2">
+        <span
+          aria-hidden="true"
+          className="h-[1.5px] flex-1 max-w-[140px] bg-gradient-to-r from-transparent to-[#F59E0B]/80"
+        />
+        <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#0B2239] sm:text-3xl">
+          {titleEn}
+          {accentEn ? <span className="text-[#F59E0B]">{accentEn}</span> : null}
+          {titleAfterEn}
+        </h2>
+        <span
+          aria-hidden="true"
+          className="h-[1.5px] flex-1 max-w-[140px] bg-gradient-to-l from-transparent to-[#F59E0B]/80"
+        />
+      </div>
+      <p className="mt-1.5 text-sm font-bold text-[#0B2239]/85 sm:text-base">
+        {subtitleAm}
+      </p>
+    </div>
+  );
+}
 
 export function LandingPage({
   lang,
@@ -47,620 +225,1109 @@ export function LandingPage({
   onOpenPrivacy,
   onOpenDeleteAccount,
 }: LandingPageProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isAm = lang === 'am';
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [infoModal, setInfoModal] = useState<'passenger' | 'driver' | 'faq' | 'contact' | null>(null);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+  const [campaignData, setCampaignData] = useState<PublicCampaignResponse | null>(null);
 
-  function scrollToSection(id: string) {
+  const featuresReveal = useRevealOnce<HTMLElement>();
+  const howItWorksReveal = useRevealOnce<HTMLElement>();
+  const rewardsReveal = useRevealOnce<HTMLElement>();
+  const cardsReveal = useRevealOnce<HTMLElement>();
+  const partnersReveal = useRevealOnce<HTMLElement>();
+  const bottomReveal = useRevealOnce<HTMLElement>();
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<PublicCampaignResponse>('/campaigns/active')
+      .then((res) => {
+        if (active) setCampaignData(res);
+      })
+      .catch(() => {
+        if (active) setCampaignData(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const scrollToSection = (id: string) => {
     setMobileMenuOpen(false);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-  }
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const navItems = [
+    { id: 'hero', label: isAm ? 'መነሻ' : 'Home', active: true },
+    { id: 'how-it-works', label: isAm ? 'አሰራሩ' : 'How It Works', active: false },
+    {
+      id: 'drivers-passengers',
+      label: isAm ? 'ተሳፋሪዎችና አሽከርካሪዎች' : 'Passengers & Drivers',
+      active: false,
+    },
+    { id: 'rewards', label: isAm ? 'ሽልማቶች' : 'Rewards', active: false },
+    { id: 'partners', label: isAm ? 'አጋሮች' : 'Partners', active: false },
+    { id: 'faq', label: isAm ? 'ጥያቄዎች' : 'FAQ', active: false },
+    { id: 'contact', label: isAm ? 'አግኙን' : 'Contact', active: false },
+  ];
+
+  const trustBadges = [
+    {
+      img: ASSETS.badgeSecure,
+      titleEn: 'Secure Payments',
+      titleAm: 'ታማኝ ክፍያ',
+    },
+    {
+      img: ASSETS.badgeFast,
+      titleEn: 'Fast & Easy',
+      titleAm: 'ፈጣን እና ቀላል',
+    },
+    {
+      img: ASSETS.badgeTransport,
+      titleEn: 'All Transport Options',
+      titleAm: 'ሁሉም የትራንስፖርት አማራጮች',
+    },
+    {
+      img: ASSETS.badgeRewards,
+      titleEn: 'Exciting Rewards',
+      titleAm: 'አስደሳች ሽልማት',
+    },
+    {
+      img: ASSETS.badgePartners,
+      titleEn: 'Trusted Partners',
+      titleAm: 'ታማኝ አጋሮች',
+    },
+  ];
+
+  const steps = [
+    {
+      num: '1',
+      img: ASSETS.step1,
+      blendMultiply: true,
+      titleEn: 'Scan or Choose',
+      titleAm: 'QR ይቃኙ ወይም ይምረጡ',
+    },
+    {
+      num: '2',
+      img: ASSETS.step2,
+      blendMultiply: false,
+      titleEn: 'Pay Securely via AddisPay',
+      titleAm: 'በአስተማማኝ መንገድ ይክፈሉ',
+    },
+    {
+      num: '3',
+      img: ASSETS.step3,
+      blendMultiply: false,
+      titleEn: 'Get Confirmation',
+      titleAm: 'ማረጋገጫ ያግኙ',
+    },
+  ];
+
+  const activeCampaign = campaignData?.activeCampaign ?? null;
+  const passengerPrize = activeCampaign?.prizes?.find((p) => p.participantType === 'PASSENGER');
+  const driverPrize = activeCampaign?.prizes?.find((p) => p.participantType === 'DRIVER');
 
   return (
-    <div className="min-h-screen bg-[#FFFDF8] text-slate-900">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-40 border-b border-amber-100/80 bg-[#FFFDF8]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F5F8FC] text-[#0B2239] leading-[1.6]">
+      <style>{`
+        @keyframes tpHeroFromLeft {
+          from {
+            opacity: 0;
+            transform: translate3d(-28px, 0, 0);
+          }
+          to {
+            opacity: 1;
+            transform: translate3d(0, 0, 0);
+          }
+        }
+        @keyframes tpHeroFromRight {
+          from {
+            opacity: 0;
+            transform: translate3d(28px, 0, 0);
+          }
+          to {
+            opacity: 1;
+            transform: translate3d(0, 0, 0);
+          }
+        }
+        @keyframes tpHeroPhoneFloat {
+          0%, 100% {
+            transform: translate3d(0, 0, 0);
+          }
+          50% {
+            transform: translate3d(0, -7px, 0);
+          }
+        }
+        .tp-hero-text {
+          animation: tpHeroFromLeft 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .tp-hero-phone {
+          animation:
+            tpHeroFromRight 600ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both,
+            tpHeroPhoneFloat 4.5s ease-in-out 750ms infinite;
+        }
+        .tp-reveal {
+          transition-property: opacity, transform;
+          transition-duration: 600ms;
+          transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+          will-change: opacity, transform;
+        }
+        .tp-reveal-hidden {
+          opacity: 0;
+          transform: translate3d(0, 24px, 0);
+        }
+        .tp-reveal-left-hidden {
+          opacity: 0;
+          transform: translate3d(-28px, 0, 0);
+        }
+        .tp-reveal-right-hidden {
+          opacity: 0;
+          transform: translate3d(28px, 0, 0);
+        }
+        .tp-reveal-visible {
+          opacity: 1;
+          transform: translate3d(0, 0, 0);
+        }
+        .tp-hover-card {
+          transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .tp-hover-card:hover {
+          transform: translate3d(0, -4px, 0);
+          box-shadow: 0 16px 32px -12px rgba(11, 34, 57, 0.14);
+        }
+        .tp-hover-btn {
+          transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
+        }
+        .tp-hover-btn:hover {
+          transform: translate3d(0, -2px, 0);
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .tp-hero-text,
+          .tp-hero-phone {
+            animation: none !important;
+            opacity: 1 !important;
+            transform: none !important;
+          }
+          .tp-reveal,
+          .tp-hover-card,
+          .tp-hover-btn {
+            transition: none !important;
+            opacity: 1 !important;
+            transform: none !important;
+          }
+          .tp-reveal-hidden,
+          .tp-reveal-left-hidden,
+          .tp-reveal-right-hidden,
+          .tp-hover-card:hover,
+          .tp-hover-btn:hover {
+            opacity: 1 !important;
+            transform: none !important;
+          }
+        }
+      `}</style>
+
+      {/* Sticky Deep Navy Header */}
+      <header className="sticky top-0 z-50 w-full bg-[#0B2239]">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
           <button
             type="button"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2.5 text-left"
+            onClick={() => scrollToSection('hero')}
+            className="flex items-center gap-2 shrink-0 text-left focus:outline-none"
           >
             <img
-              src={LOGO_SRC}
+              src={ASSETS.icon}
               alt="TarifPay"
-              className="h-10 w-auto object-contain"
+              className="h-7 w-auto object-contain sm:h-8"
             />
-            <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
-              TarifPay
+            <span className="font-display text-xl font-extrabold tracking-tight sm:text-2xl">
+              <span className="text-white">Tarif</span>
+              <span className="text-[#F59E0B]">Pay</span>
             </span>
           </button>
 
-          <nav className="hidden items-center gap-6 lg:flex">
-            {NAV_LINKS.map((item) => (
+          <nav
+            aria-label="Primary"
+            className="hidden lg:flex items-center gap-1 text-[13px] font-medium text-white/90"
+          >
+            {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => scrollToSection(item.id)}
-                className="text-sm font-medium text-slate-600 transition hover:text-slate-900"
+                className={
+                  item.active
+                    ? 'rounded-lg bg-[#F59E0B] px-3.5 py-1.5 font-bold text-[#0B2239] shadow-sm transition hover:bg-[#fbbf24]'
+                    : 'rounded-lg px-2.5 py-1.5 text-white/85 transition hover:bg-white/10 hover:text-white'
+                }
               >
-                {tr(lang, item.label)}
+                {item.label}
               </button>
             ))}
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onToggleLang}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 shadow-2xs transition hover:border-[#FDB82B]"
+              aria-label={isAm ? 'Switch to English' : 'Switch to Amharic'}
+              title={isAm ? 'Switch to English' : 'ወደ አማርኛ ቀይር'}
+              className="tp-hover-btn inline-flex min-w-[46px] items-center justify-center rounded-full border border-[#F59E0B]/70 bg-white/10 px-3.5 py-1.5 text-xs font-extrabold tracking-wide text-[#F59E0B] hover:bg-[#F59E0B] hover:text-[#0B2239]"
             >
-              <Languages className="h-3.5 w-3.5 text-slate-600" />
-              <span>{lang === 'en' ? 'EN' : 'አማ'}</span>
+              {isAm ? 'አማ' : 'EN'}
             </button>
 
             <button
               type="button"
-              onClick={onOpenApp}
-              className="rounded-xl bg-[#FDB82B] px-4 py-2 text-sm font-bold text-[#2B1D00] shadow-xs transition hover:bg-[#f0aa1e]"
+              onClick={() => setInfoModal('driver')}
+              className="tp-hover-btn hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-[#F59E0B] px-3.5 py-1.5 text-xs font-bold text-[#0B2239] shadow-md hover:bg-[#fbbf24] sm:text-sm"
             >
-              {tr(lang, 'Open app')}
+              <Download className="h-4 w-4" />
+              <span>{isAm ? 'መተግበሪያ አውርድ' : 'Download App'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="rounded-xl border border-slate-200 bg-white p-2 text-slate-700 lg:hidden"
-              aria-label="Toggle navigation"
+              aria-label="Toggle navigation menu"
+              className="inline-flex lg:hidden items-center justify-center rounded-lg border border-white/15 bg-white/10 p-2 text-white transition hover:bg-white/20"
             >
-              {mobileMenuOpen ? (
-                <X className="h-5 w-5" />
-              ) : (
-                <Menu className="h-5 w-5" />
-              )}
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
         </div>
 
         {mobileMenuOpen && (
-          <div className="border-t border-amber-100 bg-white px-4 py-3 lg:hidden">
-            <div className="grid grid-cols-2 gap-2">
-              {NAV_LINKS.map((item) => (
+          <div className="lg:hidden border-t border-white/10 bg-[#0B2239] px-4 py-3">
+            <div className="flex flex-col gap-1">
+              {navItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => scrollToSection(item.id)}
-                  className="rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-amber-50"
+                  className="w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-white/90 hover:bg-white/10"
                 >
-                  {tr(lang, item.label)}
+                  {item.label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setInfoModal('driver');
+                }}
+                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#F59E0B] px-4 py-2.5 text-sm font-bold text-[#0B2239]"
+              >
+                <Download className="h-4 w-4" />
+                <span>{isAm ? 'መተግበሪያ አውርድ' : 'Download App'}</span>
+              </button>
             </div>
           </div>
         )}
       </header>
 
-      {/* Hero Section — Lake Tana Breeze & Bahir Dar Palm Gold */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-[#F0F9FF] via-[#FFF9EC] to-[#FCE4BE] pt-12 pb-20 sm:pt-16 lg:pt-20 lg:pb-24">
-        <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-          <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-sky-200/80 bg-white/90 px-4 py-1.5 text-xs font-bold text-sky-900 shadow-2xs">
-              <Waves className="h-3.5 w-3.5 text-sky-600" />
-              <span>
-                {isAm
-                  ? 'ከጣና ዳር የተነሳ · በባህር ዳር የተገነባ'
-                  : 'Born on the shores of Lake Tana · Built in Bahir Dar'}
-              </span>
+      {/* 1. HERO SECTION */}
+      <section
+        id="hero"
+        className="scroll-mt-16 relative overflow-hidden bg-[#0B2239] text-white"
+      >
+        <div className="mx-auto max-w-[1440px]">
+          <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
+            {/* Left Copy Column */}
+            <div className="tp-hero-text relative z-20 px-4 pt-8 pb-7 sm:px-6 lg:col-span-6 lg:py-10 xl:py-12 lg:pl-8 lg:pr-4">
+              <div className="font-display text-4xl font-extrabold italic tracking-tight sm:text-5xl xl:text-[3.35rem] leading-[1.02]">
+                <span className="text-white">Tarif</span>
+                <span className="text-[#F59E0B]">Pay</span>
+              </div>
+
+              <h1 className="font-display mt-2.5 text-2xl font-extrabold italic leading-tight text-white sm:text-3xl xl:text-[2.15rem]">
+                {isAm ? (
+                  <>
+                    በባህር ዳር የህዝብ <span className="text-[#F59E0B]">ትራንስፖርት</span>
+                    <br className="hidden sm:inline" /> ክፍያን በዲጂታል መንገድ!
+                  </>
+                ) : (
+                  <>
+                    Smart Transport Payment <br className="hidden sm:inline" />
+                    for a <span className="text-[#F59E0B]">Cashless</span> Bahir Dar!
+                  </>
+                )}
+              </h1>
+
+              <p className="mt-3.5 text-lg font-bold leading-snug text-slate-100 sm:text-xl xl:text-[1.45rem]">
+                {isAm ? (
+                  <>
+                    Smart Transport Payment for a Cashless Bahir Dar!
+                  </>
+                ) : (
+                  <>
+                    በባህር ዳር የህዝብ ትራንስፖርት
+                    <br />
+                    ክፍያን በዲጂታል መንገድ!
+                  </>
+                )}
+              </p>
+
+              {/* Two Action Buttons */}
+              <div className="mt-6 flex flex-wrap items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={onOpenApp}
+                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#F59E0B] px-5 py-3 text-xs font-extrabold text-[#0B2239] shadow-lg shadow-[#F59E0B]/20 hover:bg-[#fbbf24] sm:text-sm"
+                >
+                  <CarFront className="h-4 w-4 shrink-0" />
+                  <span>{isAm ? 'ጉዞ ይቀላቀሉ' : 'Join a Ride'}</span>
+                  <span className="text-base leading-none">&rsaquo;</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setInfoModal('driver')}
+                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full border border-white/45 bg-white/10 px-5 py-3 text-xs font-bold text-white backdrop-blur-sm hover:bg-white/20 sm:text-sm"
+                >
+                  <User className="h-4 w-4 shrink-0 text-[#F59E0B]" />
+                  <span>
+                    {isAm ? 'የአሽከርካሪ መተግበሪያ አውርድ' : 'Download Driver App'}
+                  </span>
+                  <span className="text-base leading-none">&rsaquo;</span>
+                </button>
+              </div>
             </div>
 
-            <h1 className="mt-6 font-display text-4xl leading-[1.08] font-extrabold tracking-tight text-[#0F172A] sm:text-6xl">
-              {isAm ? (
-                <>
-                  ከጣና ዳር እስከ
-                  <br />
-                  <span className="text-[#E59A00]">እያንዳንዱ ጉዞ።</span>
-                </>
-              ) : (
-                <>
-                  From Tana shores to{' '}
-                  <span className="text-[#E59A00]">
-                    every palm-lined street.
-                  </span>
-                </>
-              )}
-            </h1>
+            {/* Right Visual Stage (Curved Gold Sweep + Bahir Dar Photo + Clean Single-Screen Phone) */}
+            <div className="relative lg:col-span-6 h-[300px] sm:h-[370px] lg:h-[430px] xl:h-[465px]">
+              <div className="relative h-full w-full overflow-hidden">
+                <img
+                  src={ASSETS.heroBg}
+                  alt="Bahir Dar lakeside transport along Lake Tana"
+                  className="h-full w-full object-cover object-center"
+                />
 
-            <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              {isAm
-                ? 'TarifPay በባህር ዳር ባጃጅ፣ ታክሲ እና ሚኒባስ ላይ የQR መቀመጫ ምርጫና በAddisPay ፈጣን ክፍያን ያቀርባል—ዝርዝር ሳንቲም ሳያስጨንቅ ወደ ሌሎች የኢትዮጵያ ከተሞች የሚሰፋ።'
-                : 'TarifPay brings seat-back QR fare payments to Bahir Dar’s bajaj, meter taxis, and city minibuses—inspired by the calm flow of Lake Tana and powered by AddisPay as we expand across Ethiopia.'}
-            </p>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 180 500"
+                  preserveAspectRatio="none"
+                  className="hidden lg:block pointer-events-none absolute inset-y-0 left-0 h-full w-24 xl:w-28 z-10"
+                >
+                  <path
+                    d="M0,0 L72,0 C14,155 24,350 96,500 L0,500 Z"
+                    fill="#0B2239"
+                  />
+                  <path
+                    d="M72,0 C14,155 24,350 96,500"
+                    fill="none"
+                    stroke="#F59E0B"
+                    strokeWidth="18"
+                    strokeLinecap="round"
+                  />
+                </svg>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3.5">
-              <button
-                type="button"
-                onClick={onOpenApp}
-                className="inline-flex items-center gap-2 rounded-2xl bg-[#FDB82B] px-7 py-3.5 text-sm font-extrabold text-[#2B1D00] shadow-sm transition hover:bg-[#f0aa1e]"
-              >
-                <span>{isAm ? 'ጉዞ ይቀላቀሉ' : 'Join a Ride'}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => scrollToSection('how-rides-work')}
-                className="rounded-2xl border border-slate-200 bg-white px-7 py-3.5 text-sm font-bold text-slate-800 shadow-2xs transition hover:bg-slate-50"
-              >
-                {isAm ? 'እንዴት እንደሚሰራ ይመልከቱ' : 'See how rides work'}
-              </button>
-            </div>
-
-            <div className="mt-8 flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-700">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 shadow-2xs">
-                <MapPin className="h-3.5 w-3.5 text-[#E59A00]" />
-                {isAm ? 'የባህር ዳር ዋና መነሻ' : 'Bahir Dar Home Base'}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 shadow-2xs">
-                <QrCode className="h-3.5 w-3.5 text-sky-600" />
-                {isAm ? 'የወንበር ጀርባ QR + AddisPay' : 'Seat-Back QR + AddisPay'}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 shadow-2xs">
-                <Bell className="h-3.5 w-3.5 text-rose-500" />
-                {isAm ? 'የ“ጫፍ ወራጅ አለ” ድምፅ ማንቂያ' : '“ጫፍ ወራጅ አለ” Voice Alert'}
-              </span>
-            </div>
-          </div>
-
-          {/* Right Phone Preview Mockup — Authentic Bahir Dar Bajaj / Minibus Ride */}
-          <div className="flex justify-center lg:col-span-5 lg:justify-end">
-            <div className="relative w-[300px] rounded-[42px] border-[9px] border-[#0F172A] bg-[#F5F8FB] p-3 shadow-2xl sm:w-[320px]">
-              <div className="mx-auto mb-3 h-5 w-24 rounded-full bg-[#0F172A]" />
-
-              <div className="flex items-center justify-between px-1 pb-2.5">
-                <span className="text-xs font-extrabold text-slate-900">
-                  ◀ {tr(lang, 'Join a Taxi')}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <span className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-800">
-                    文A {lang === 'en' ? 'EN' : 'አማ'}
-                  </span>
-                  <span className="rounded-lg border border-amber-300 bg-white p-1 text-slate-800">
-                    <Menu className="h-3 w-3" />
-                  </span>
+                <div className="absolute top-3 left-6 sm:top-5 sm:left-16 lg:left-24 z-10 -rotate-6 select-none pointer-events-none">
+                  <div
+                    style={{
+                      fontFamily: "'Segoe Script', 'Brush Script MT', 'Outfit', cursive",
+                    }}
+                    className="text-center font-extrabold leading-none text-[#0B2239] drop-shadow-[0_1px_1px_rgba(255,255,255,0.8)]"
+                  >
+                    <div className="text-xl sm:text-2xl xl:text-[1.7rem]">Bahir Dar</div>
+                    <div className="text-2xl sm:text-3xl xl:text-[2rem] text-[#0B2239]">
+                      Go <span className="text-[#0369A1]">Digital!</span>
+                    </div>
+                  </div>
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 180 18"
+                    className="mx-auto -mt-0.5 h-3 w-36 sm:w-44"
+                  >
+                    <path
+                      d="M6,12 Q90,3 174,10"
+                      fill="none"
+                      stroke="#F59E0B"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </div>
               </div>
 
-              {/* Driver Profile Card */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="text-[10px] font-semibold text-slate-400">
-                      Driver Profile · Bahir Dar
-                    </div>
-                    <div className="text-xs font-extrabold text-slate-900">
-                      ABEBE T. (Bajaj · TP-380058)
-                    </div>
-                  </div>
-                  <div className="rounded-lg bg-[#FDB82B] p-1.5 text-[#2B1D00]">
-                    <QrCode className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-
-                <div className="mt-2 flex items-end justify-between border-t border-slate-100 pt-2">
-                  <div>
-                    <div className="text-[10px] text-slate-400">
-                      Lakefront Route
-                    </div>
-                    <div className="text-xs font-bold text-slate-800">
-                      ጣና ዳር → ፒያሳ
-                    </div>
-                    <div className="text-[9px] text-emerald-600 font-semibold">
-                      Live Trip · Active
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-[10px] text-slate-400">Trip Fare</div>
-                    <div className="text-xs font-extrabold text-amber-700">
-                      25 ETB
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bajaj 3-Seat Map Preview (Iconic Bahir Dar transport) */}
-              <div className="mt-3 rounded-t-[76px] rounded-b-[24px] border-[2.5px] border-slate-800 bg-[#1D4ED8] px-3 pt-4 pb-3">
-                <div className="rounded-t-[56px] rounded-b-2xl border-2 border-slate-800 bg-[#CBD5E1] p-3">
-                  <div className="mb-3 flex flex-col items-center">
-                    <div className="mb-1.5 h-1.5 w-12 rounded-full bg-slate-800" />
-                    <div className="h-9 w-11 rounded-lg border-2 border-slate-800 bg-[#3D6AA5]" />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <PreviewSeat num={1} color="bg-[#22B455]" />
-                    <PreviewSeat num={2} color="bg-[#3D6AA5]" selected />
-                    <PreviewSeat num={3} color="bg-[#C2957B]" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Next-stop + AddisPay CTA Preview */}
-              <div className="mt-2.5 space-y-1.5">
-                <div className="flex items-center justify-between rounded-xl bg-[#E52D27] px-3 py-2 text-[10px] font-bold text-white">
-                  <span>ጫፍ ወራጅ አለ</span>
-                  <Bell className="h-3.5 w-3.5" />
-                </div>
-                <div className="rounded-xl bg-[#22B455] py-2 text-center text-[11px] font-extrabold text-white">
-                  Pay 25 ETB with AddisPay
-                </div>
+              {/* Hero Phone In Hand (comes in from right on load, then gently floats) */}
+              <div className="tp-hero-phone pointer-events-none select-none absolute bottom-0 right-1 sm:right-4 lg:right-5 z-20 w-[185px] sm:w-[240px] lg:w-[265px] xl:w-[290px] aspect-[3/4]">
+                <img
+                  src={ASSETS.heroPhone}
+                  alt="TarifPay QR scan and Payment Successful confirmation"
+                  className="h-full w-full object-contain block drop-shadow-2xl"
+                />
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Why TarifPay — Crafted for Bahir Dar */}
+      {/* 2. 5-COLUMN FEATURE STRIP */}
       <section
-        id="why-tarifpay"
-        className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8"
+        ref={featuresReveal.ref}
+        aria-label="Highlights"
+        className={`tp-reveal relative z-30 mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 pt-6 pb-6 lg:pt-8 lg:pb-10 ${
+          featuresReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+        }`}
       >
-        <div className="max-w-2xl">
-          <span className="text-xs font-extrabold tracking-widest text-sky-700 uppercase">
-            {tr(lang, 'Why TarifPay')}
-          </span>
-          <h2 className="mt-2 font-display text-3xl font-bold text-slate-900">
-            {isAm
-              ? 'ለባህር ዳር ጎዳናዎች የተገነባ ዘመናዊ ክፍያ'
-              : 'Crafted for Bahir Dar’s palm-lined streets'}
-          </h2>
-          <p className="mt-2 text-slate-600">
-            {isAm
-              ? 'ከጣና ሆቴል እስከ ፖሊ ካምፓስ፣ ከመናኸሪያ እስከ አባይ ማዶ—በየዕለቱ የሚጓዙ ተሳፋሪዎችና አሽከርካሪዎች ያለ ዝርዝር ችግር እንዲገናኙ ተዘጋጅቷል።'
-              : 'From Tana shore rides to Poly Campus, Menaheria, and Abay Mado—built for the vehicles and corridors Bahir Dar moves on every day.'}
-          </p>
-        </div>
-
-        <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            {
-              icon: QrCode,
-              title: 'Seat-Back QR Code',
-              desc: 'Every registered driver downloads a custom QR sticker and places it behind the seat—scan once and your ride opens immediately.',
-            },
-            {
-              icon: Smartphone,
-              title: 'Bajaj, Taxi & Minibus Layouts',
-              desc: 'See exact seat maps tailored for Bahir Dar’s 3-seat bajaj, 5-seat taxis, 12-seat dolphins, and buses.',
-            },
-            {
-              icon: Wallet,
-              title: 'AddisPay Checkout by Phone',
-              desc: 'Pick your seat first, enter your +251 phone number at checkout, and pay seamlessly through AddisPay Merchant Gateway.',
-            },
-            {
-              icon: Bell,
-              title: 'ጫፍ ወራጅ አለ Voice Alert',
-              desc: 'Tap once to trigger an instant spoken Amharic drop-off alert on the driver’s phone—calm and clear even in busy traffic.',
-            },
-            {
-              icon: Coins,
-              title: 'TarifPay Coin Perks',
-              desc: 'Collect +10 TarifPay coins on every verified fare payment and track your rides along the lake and city avenues.',
-            },
-            {
-              icon: ShieldCheck,
-              title: 'Clear Mid-Route Fares',
-              desc: 'Drivers configure main route and mid-route stop fares upfront so both locals and Lake Tana visitors pay transparently.',
-            },
-          ].map(({ icon: Icon, title, desc }) => (
-            <div
-              key={title}
-              className="rounded-3xl border border-slate-200 bg-white p-6 shadow-2xs transition hover:border-amber-300 hover:shadow-sm"
-            >
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
-                <Icon className="h-5 w-5" />
+        <div className="tp-hover-card rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-xl shadow-[#0B2239]/8 sm:px-8 sm:py-6">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-5 lg:gap-0 lg:divide-x lg:divide-slate-200">
+            {trustBadges.map((item, idx) => (
+              <div
+                key={item.titleEn}
+                style={{ transitionDelay: featuresReveal.visible ? `${idx * 100}ms` : '0ms' }}
+                className={`tp-reveal flex items-center justify-center lg:flex-col gap-3 lg:gap-2 text-left lg:text-center lg:px-4 ${
+                  featuresReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+                }`}
+              >
+                <img
+                  src={item.img}
+                  alt={item.titleEn}
+                  className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 object-contain"
+                  loading="lazy"
+                />
+                <div>
+                  <div className="font-display text-xs sm:text-[13px] font-extrabold text-[#0B2239] leading-[1.4]">
+                    {isAm ? item.titleAm : item.titleEn}
+                  </div>
+                  <div className="mt-0.5 text-[11px] sm:text-xs font-semibold text-slate-600 leading-[1.4]">
+                    {isAm ? item.titleEn : item.titleAm}
+                  </div>
+                </div>
               </div>
-              <h3 className="mt-4 text-lg font-bold text-slate-900">{title}</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                {desc}
-              </p>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. HOW TARIFPAY WORKS? */}
+      <section
+        ref={howItWorksReveal.ref}
+        id="how-it-works"
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
+          howItWorksReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+        }`}
+      >
+        <SectionHeading
+          titleEn={isAm ? '' : 'How '}
+          accentEn="TarifPay"
+          titleAfterEn={isAm ? ' እንዴት ይሰራል?' : ' Works?'}
+          subtitleAm={isAm ? 'How TarifPay Works?' : 'ታሪፍፔይ እንዴት ይሰራል?'}
+        />
+
+        <div className="mt-12 grid grid-cols-1 gap-8 md:grid-cols-3 items-stretch">
+          {steps.map((step, idx) => (
+            <div
+              key={step.num}
+              style={{ transitionDelay: howItWorksReveal.visible ? `${idx * 100}ms` : '0ms' }}
+              className={`tp-reveal relative flex flex-col ${
+                howItWorksReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
+            >
+              <div className="tp-hover-card relative flex-1 rounded-2xl bg-[#EBF3FB] px-7 pt-9 pb-7 text-center border border-slate-200/70">
+                <div className="mx-auto -mt-13 mb-4 flex h-8 w-8 items-center justify-center rounded-full bg-[#F59E0B] font-display text-sm font-extrabold text-[#0B2239] shadow">
+                  {step.num}
+                </div>
+
+                <div className="mx-auto mb-4 flex h-24 w-24 items-center justify-center">
+                  <img
+                    src={step.img}
+                    alt={step.titleEn}
+                    className={`h-24 w-24 object-contain ${
+                      step.blendMultiply ? 'mix-blend-multiply' : 'rounded-xl'
+                    }`}
+                    loading="lazy"
+                  />
+                </div>
+
+                <h3 className="font-display text-base font-extrabold text-[#0B2239]">
+                  {isAm ? step.titleAm : step.titleEn}
+                </h3>
+                <p className="mt-1 text-xs font-bold text-slate-600 leading-[1.6]">
+                  {isAm ? step.titleEn : step.titleAm}
+                </p>
+              </div>
+
+              {idx < steps.length - 1 && (
+                <div
+                  aria-hidden="true"
+                  className="hidden md:flex absolute -right-5 top-1/2 -translate-y-1/2 z-10 text-[#F59E0B]"
+                >
+                  <ArrowRight className="h-6 w-6 stroke-[2.75]" />
+                </div>
+              )}
             </div>
           ))}
         </div>
       </section>
 
-      {/* How Rides Work */}
-      <section id="how-rides-work" className="bg-[#FFF8EC] py-16">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl">
-            <span className="text-xs font-extrabold tracking-widest text-amber-700 uppercase">
-              {tr(lang, 'How it works')}
-            </span>
-            <h2 className="mt-2 font-display text-3xl font-bold text-slate-900">
-              {isAm
-                ? 'በሶስት ቀላል እርምጃዎች ይክፈሉ'
-                : 'From seat-back scan to confirmed ride in three steps'}
-            </h2>
-          </div>
+      {/* 4. REWARDS CAMPAIGN! BANNER */}
+      <section
+        ref={rewardsReveal.ref}
+        id="rewards"
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
+          rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+        }`}
+      >
+        <div className="tp-hover-card relative overflow-hidden rounded-2xl bg-[#0B2239] text-white shadow-lg">
+          <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
+            {/* Trophy slides in from left once */}
+            <div
+              className={`tp-reveal lg:col-span-2 flex items-center justify-center px-6 py-4 lg:py-3 ${
+                rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-left-hidden'
+              }`}
+            >
+              <img
+                src={ASSETS.rewardsTrophy}
+                alt="Campaign reward trophy"
+                className="h-32 sm:h-36 lg:h-40 w-auto object-contain"
+                loading="lazy"
+              />
+            </div>
 
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {[
-              {
-                step: '01',
-                title: 'Driver registers & posts QR',
-                desc: 'Drivers install the TarifPay mobile app, register their bajaj or taxi, download their personal QR code, and stick it on the seat back.',
-              },
-              {
-                step: '02',
-                title: 'Passenger scans & picks seat',
-                desc: 'Scan the QR sticker on the seat back to open the driver’s live trip directly and choose your seat or mid-route stop.',
-              },
-              {
-                step: '03',
-                title: 'Register & pay with AddisPay',
-                desc: 'Enter your full name and phone number right at checkout, complete payment via AddisPay, and the driver hears instant spoken confirmation.',
-              },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className="rounded-3xl border border-amber-200/70 bg-white p-6 shadow-2xs"
-              >
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FDB82B] font-display text-sm font-extrabold text-[#2B1D00]">
-                  {item.step}
-                </div>
-                <h3 className="mt-4 text-lg font-bold text-slate-900">
-                  {item.title}
-                </h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                  {item.desc}
-                </p>
+            {/* Center Campaign Copy */}
+            <div className="lg:col-span-6 px-6 py-6 text-center lg:px-4">
+              <div className="font-display text-xl sm:text-2xl font-extrabold italic text-white leading-tight">
+                {isAm ? 'የሽልማት ዘመቻ!' : 'Rewards Campaign!'}
               </div>
-            ))}
+              <div className="font-display mt-0.5 text-3xl sm:text-4xl font-extrabold italic text-[#F59E0B] leading-tight">
+                {isAm ? 'ይክፈሉ፣ መኪና ያሸንፉ!' : 'Pay, Win a Car!'}
+              </div>
+              <p className="mt-2.5 text-xs sm:text-sm font-semibold text-white/95 leading-[1.6]">
+                {isAm
+                  ? '1 የተከፈለ መቀመጫ = 1 የተሳፋሪ ዕጣ  |  1 የተጠናቀቀ ጉዞ = 1 የአሽከርካሪ ዕጣ'
+                  : '1 paid seat = 1 passenger entry  |  1 completed trip = 1 driver entry'}
+              </p>
+              <p className="mt-1.5 text-[11px] font-medium text-[#FCD34D]/90 leading-[1.6]">
+                {activeCampaign
+                  ? isAm
+                    ? `ንቁ ዘመቻ: ${activeCampaign.name} (${formatShortDate(activeCampaign.startDate, lang)} – ${formatShortDate(activeCampaign.endDate, lang)}) · የተሳፋሪ: ${passengerPrize?.prizeName || 'መኪና'} · የአሽከርካሪ: ${driverPrize?.prizeName || 'መኪና'}`
+                    : `Active: ${activeCampaign.name} (${formatShortDate(activeCampaign.startDate, lang)} – ${formatShortDate(activeCampaign.endDate, lang)})`
+                  : isAm
+                    ? 'የዘመቻ ሁኔታ፡ በህጋዊ ፍቃድ ማረጋገጫ ሂደት ላይ (Pending Approval)'
+                    : 'Campaign status: Pending official approval prior to public launch'}
+              </p>
+            </div>
+
+            {/* Cars slide in from right once */}
+            <div
+              style={{ transitionDelay: rewardsReveal.visible ? '100ms' : '0ms' }}
+              className={`tp-reveal lg:col-span-4 relative h-36 sm:h-40 lg:h-44 overflow-hidden ${
+                rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-right-hidden'
+              }`}
+            >
+              <img
+                src={ASSETS.rewardsCars}
+                alt="Passenger and driver campaign reward cars"
+                className="h-full w-full object-cover object-center"
+                loading="lazy"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#0B2239] via-[#0B2239]/70 to-transparent"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-[#0B2239]/60 to-transparent lg:hidden"
+              />
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Drivers & Riders */}
+      {/* 5. FOR PASSENGERS & FOR DRIVERS CARDS */}
       <section
-        id="drivers-riders"
-        className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8"
+        ref={cardsReveal.ref}
+        id="drivers-passengers"
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
+          cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+        }`}
       >
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-2xs">
-            <div className="inline-flex items-center gap-2 rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-sky-900">
-              <Users className="h-3.5 w-3.5" />
-              <span>For Bahir Dar Riders &amp; Guests</span>
-            </div>
-            <h3 className="mt-4 font-display text-2xl font-bold text-slate-900">
-              Smooth rides from Lake Tana to downtown
-            </h3>
-            <ul className="mt-5 space-y-3 text-sm text-slate-600">
-              {[
-                'Scan and pick your seat immediately without upfront sign-up friction',
-                'See vehicle plate, driver name, and exact corridor fare before paying',
-                'Choose mid-route stops across Kebele 14, Piazza, Poly, and Menaheria',
-                'Notify drivers cleanly with “ጫፍ ወራጅ አለ” and earn TarifPay Coins',
-              ].map((line) => (
-                <li key={line} className="flex items-start gap-2.5">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-3xl bg-[#0F172A] p-8 text-white shadow-sm">
-            <div className="inline-flex items-center gap-2 rounded-full bg-[#FDB82B]/20 px-3 py-1 text-xs font-bold text-[#FDB82B]">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>For Drivers &amp; Vehicle Owners</span>
-            </div>
-            <h3 className="mt-4 font-display text-2xl font-bold">
-              Eyes on the road, every fare confirmed aloud
-            </h3>
-            <ul className="mt-5 space-y-3 text-sm text-slate-300">
-              {[
-                'Download your printable QR code sticker directly from the Profile tab',
-                'Live SSE seat updates light up each seat the moment AddisPay settles',
-                'Spoken Amharic & English audio announces fares and next-stop requests',
-                'Manage routes, switch Basic/Advanced views, and request wallet payouts',
-              ].map((line) => (
-                <li key={line} className="flex items-start gap-2.5">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#FDB82B]" />
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {/* Bahir Dar to Ethiopia Expansion */}
-      <section
-        id="bahir-dar-to-ethiopia"
-        className="bg-gradient-to-b from-sky-50/70 to-slate-50 py-16"
-      >
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2 text-xs font-extrabold tracking-widest text-sky-700 uppercase">
-            <Compass className="h-4 w-4" />
-            <span>{tr(lang, 'Bahir Dar & beyond')}</span>
-          </div>
-          <h2 className="mt-2 font-display text-3xl font-bold text-slate-900">
-            Rooted by Lake Tana &amp; the Blue Nile, scaling nationwide
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm text-slate-600 sm:text-base">
-            Like the Abay flowing out from Lake Tana across the country,
-            TarifPay starts at home in Bahir Dar and grows corridor by corridor
-            into Ethiopia’s regional hubs.
-          </p>
-
-          <div className="mt-8 grid gap-5 md:grid-cols-3">
-            {[
-              {
-                phase: 'Stage 1 · Home Base',
-                title: 'Bahir Dar City & Lake Tana Corridors',
-                desc: 'Active across bajaj, meter taxi, and minibus routes linking Piazza, Menaheria, Poly Campus, Kebele 14, and Abay Mado.',
-              },
-              {
-                phase: 'Stage 2 · Regional Flow',
-                title: 'Amhara & Major Regional Cities',
-                desc: 'Expanding seat-back QR and AddisPay checkout to Gondar, Dessie, Hawassa, Adama, and surrounding transport hubs.',
-              },
-              {
-                phase: 'Stage 3 · Nationwide',
-                title: 'Unified Ethiopian Transit Network',
-                desc: 'Connecting city transport associations, TarifPay Coin fare discounts, and fleet analytics across Ethiopia.',
-              },
-            ].map((p) => (
-              <div
-                key={p.phase}
-                className="rounded-3xl border border-slate-200 bg-white p-6 shadow-2xs"
-              >
-                <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-sky-900">
-                  {p.phase}
-                </span>
-                <h3 className="mt-4 text-lg font-bold text-slate-900">
-                  {p.title}
-                </h3>
-                <p className="mt-1.5 text-sm text-slate-600">{p.desc}</p>
-              </div>
-            ))}
-          </div>
-
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+          {/* For Passengers */}
           <div
-            id="partners"
-            className="mt-14 rounded-3xl border border-slate-200 bg-white p-8"
+            style={{ transitionDelay: cardsReveal.visible ? '0ms' : '0ms' }}
+            className={`tp-reveal flex ${
+              cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+            }`}
           >
-            <span className="text-xs font-extrabold tracking-widest text-amber-700 uppercase">
-              {tr(lang, 'Partners')}
-            </span>
-            <h3 className="mt-2 font-display text-2xl font-bold text-slate-900">
-              Powered by Ethiopia’s digital payment &amp; messaging stack
-            </h3>
-            <div className="mt-6 grid gap-4 sm:grid-cols-3">
-              {[
-                {
-                  name: 'AddisPay',
-                  detail: 'In-App H5 Mini App & Merchant Gateway settlement',
-                },
-                {
-                  name: 'GeezSMS',
-                  detail: 'Fast +251 SMS OTP verification for drivers and riders',
-                },
-                {
-                  name: 'Bahir Dar & Regional Fleets',
-                  detail: 'Bajaj, Meter Taxi, Dolphin, and Bus corridor support',
-                },
-              ].map((partner) => (
-                <div
-                  key={partner.name}
-                  className="rounded-2xl bg-slate-50 p-4"
+            <div className="tp-hover-card w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col sm:flex-row">
+            <div className="sm:w-[44%] shrink-0 aspect-[4/3] sm:aspect-auto overflow-hidden bg-slate-100">
+              <img
+                src={ASSETS.passengerPhoto}
+                alt="Passenger using TarifPay"
+                className="h-full w-full object-cover object-center"
+                loading="lazy"
+              />
+            </div>
+
+            <div className="flex-1 p-7 sm:p-8 flex flex-col justify-between">
+              <div>
+                <h3 className="font-display text-xl font-extrabold text-[#0B2239]">
+                  {isAm ? 'ለተሳፋሪዎች' : 'For Passengers'}
+                </h3>
+                <p className="text-sm font-bold text-[#0B2239]/80">
+                  {isAm ? 'For Passengers' : 'ለተሳፋሪዎች'}
+                </p>
+
+                <ul className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
+                  {[
+                    isAm ? 'ቀላል እና አስተማማኝ የታሪፍ ክፍያ' : 'Easy and secure fare payment',
+                    isAm
+                      ? 'መተግበሪያ ሳያወርዱ በQR ወይም በሞባይል ይክፈሉ'
+                      : 'Use QR or mobile payment (no app download)',
+                    isAm ? 'ወዲያውኑ ዲጂታል ደረሰኝ ያግኙ' : 'Get instant receipt',
+                    isAm ? 'አስደሳች ሽልማቶችን ያሸንፉ!' : 'Win amazing rewards!',
+                  ].map((bullet) => (
+                    <li key={bullet} className="flex items-center gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#F59E0B] fill-amber-50" />
+                      <span>{bullet}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mt-6">
+                <button
+                  type="button"
+                  onClick={() => setInfoModal('passenger')}
+                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
                 >
-                  <div className="font-bold text-slate-900">{partner.name}</div>
-                  <div className="mt-1 text-xs text-slate-600">
-                    {partner.detail}
+                  <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                </button>
+              </div>
+            </div>
+            </div>
+          </div>
+
+          {/* For Drivers */}
+          <div
+            style={{ transitionDelay: cardsReveal.visible ? '100ms' : '0ms' }}
+            className={`tp-reveal flex ${
+              cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+            }`}
+          >
+            <div className="tp-hover-card w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col sm:flex-row">
+            <div className="sm:w-[44%] shrink-0 aspect-[4/3] sm:aspect-auto overflow-hidden bg-slate-100">
+              <img
+                src={ASSETS.driverPhoto}
+                alt="Driver standing beside bus"
+                className="h-full w-full object-cover object-center"
+                loading="lazy"
+              />
+            </div>
+
+            <div className="flex-1 p-7 sm:p-8 flex flex-col justify-between">
+              <div>
+                <h3 className="font-display text-xl font-extrabold text-[#0B2239]">
+                  {isAm ? 'ለአሽከርካሪዎች' : 'For Drivers'}
+                </h3>
+                <p className="text-sm font-bold text-[#0B2239]/80">
+                  {isAm ? 'For Drivers' : 'ለአሽከርካሪዎች'}
+                </p>
+
+                <ul className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
+                  {[
+                    isAm ? 'ክፍያዎችን በቀላሉ ይቀበሉ' : 'Receive payments easily',
+                    isAm ? 'በቀጥታ የድምፅና የመቀመጫ ማረጋገጫ ያግኙ' : 'Get real-time confirmation',
+                    isAm ? 'የሽልማት ዘመቻውን ይቀላቀሉ' : 'Join the rewards campaign',
+                    isAm ? 'ከTarifPay ጋር አብረው ይደጉ' : 'Grow with TarifPay',
+                  ].map((bullet) => (
+                    <li key={bullet} className="flex items-center gap-2.5">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#F59E0B] fill-amber-50" />
+                      <span>{bullet}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mt-6">
+                <button
+                  type="button"
+                  onClick={() => setInfoModal('driver')}
+                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
+                >
+                  <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                </button>
+              </div>
+            </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. OUR PARTNERS (One slim row with dividers) */}
+      <section
+        ref={partnersReveal.ref}
+        id="partners"
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
+          partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+        }`}
+      >
+        <SectionHeading
+          titleEn={isAm ? 'የእኛ አጋሮች' : 'Our Partners'}
+          subtitleAm={isAm ? 'Our Partners' : 'የእኛ አጋሮች'}
+        />
+
+        <div className="tp-hover-card mt-12 rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm sm:px-8">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 items-center lg:gap-0 lg:divide-x lg:divide-amber-300/80">
+            <div
+              style={{ transitionDelay: partnersReveal.visible ? '0ms' : '0ms' }}
+              className={`tp-reveal flex items-center justify-center gap-2.5 px-4 py-1 ${
+                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0369A1] text-white shrink-0">
+                <ShieldCheck className="h-4 w-4" />
+              </span>
+              <span className="font-display text-lg font-extrabold text-[#0B2239]">
+                Addis<span className="text-[#0369A1]">Pay</span>
+              </span>
+            </div>
+
+            <div
+              style={{ transitionDelay: partnersReveal.visible ? '100ms' : '0ms' }}
+              className={`tp-reveal flex items-center justify-center px-4 py-1 ${
+                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
+            >
+              <img
+                src={ASSETS.enqopaLogo}
+                alt="Enqopa Technologies PLC"
+                className="h-8 w-auto object-contain"
+                loading="lazy"
+              />
+            </div>
+
+            <div
+              style={{ transitionDelay: partnersReveal.visible ? '200ms' : '0ms' }}
+              className={`tp-reveal flex items-center justify-center gap-2.5 px-4 py-1 text-left ${
+                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
+            >
+              <Landmark className="h-5 w-5 shrink-0 text-[#0B2239]" />
+              <div className="leading-tight">
+                <div className="font-display text-xs sm:text-sm font-bold text-[#0B2239]">
+                  {isAm ? 'የባህር ዳር ትራንስፖርት' : 'Bahir Dar Transport'}
+                </div>
+                <div className="text-[11px] font-medium text-slate-500">
+                  {isAm ? 'ባለድርሻ አካላት (በቅርቡ)' : 'Stakeholders (Coming Soon)'}
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{ transitionDelay: partnersReveal.visible ? '300ms' : '0ms' }}
+              className={`tp-reveal flex items-center justify-center px-4 py-1 ${
+                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
+            >
+              <span className="font-display text-sm font-bold text-[#0B2239]">
+                {isAm ? 'እና ሌሎችም...' : 'and more...'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. COMPACT BOTTOM ROW: FAQ + CONTACT US */}
+      <section
+        ref={bottomReveal.ref}
+        className={`tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
+          bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+        }`}
+      >
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-stretch">
+          {/* Compact FAQ Card */}
+          <div
+            id="faq"
+            style={{ transitionDelay: bottomReveal.visible ? '0ms' : '0ms' }}
+            className={`scroll-mt-16 tp-reveal lg:col-span-5 flex ${
+              bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+            }`}
+          >
+            <div className="tp-hover-card w-full rounded-2xl border border-slate-200 bg-white p-7 sm:p-8 shadow-sm flex items-center gap-5">
+            <img
+              src={ASSETS.badgeFaq}
+              alt="Frequently Asked Questions"
+              className="h-20 w-20 shrink-0 object-contain"
+              loading="lazy"
+            />
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-extrabold text-[#0B2239]">
+                {isAm ? 'ተደጋጋሚ ጥያቄዎች' : 'FAQ'}
+              </h2>
+              <p className="text-xs sm:text-sm font-bold text-[#0B2239]/80">
+                {isAm ? 'Frequently Asked Questions' : 'ተደጋጋሚ ጥያቄዎች'}
+              </p>
+              <p className="mt-2 text-xs text-slate-600 leading-[1.6]">
+                {isAm
+                  ? 'ስለ TarifPay ተደጋጋሚ ጥያቄዎች መልስ ያግኙ።'
+                  : 'Find answers to common questions about TarifPay.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setInfoModal('faq')}
+                className="tp-hover-btn mt-4 inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#133556]"
+              >
+                <span>{isAm ? 'ጥያቄዎችን ይመልከቱ' : 'View FAQ'}</span>
+                <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+              </button>
+            </div>
+            </div>
+          </div>
+
+          {/* Compact Contact Us Card */}
+          <div
+            id="contact"
+            style={{ transitionDelay: bottomReveal.visible ? '100ms' : '0ms' }}
+            className={`scroll-mt-16 tp-reveal lg:col-span-7 flex ${
+              bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+            }`}
+          >
+            <div className="tp-hover-card w-full relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm grid grid-cols-1 sm:grid-cols-12 items-stretch">
+            <div className="sm:col-span-7 p-7 sm:p-8 flex flex-col justify-between z-10 bg-white">
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-[#0B2239]">
+                  {isAm ? 'ያግኙን' : 'Contact Us'}
+                </h2>
+                <p className="text-xs sm:text-sm font-bold text-[#0B2239]/80">
+                  {isAm ? 'Contact Us' : 'ያግኙን'}
+                </p>
+
+                <div className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
+                  <div className="flex items-center gap-2.5">
+                    <MapPin className="h-4 w-4 shrink-0 text-[#0B2239]" />
+                    <span>{isAm ? 'ባህር ዳር፣ ኢትዮጵያ' : 'Bahir Dar, Ethiopia'}</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <Building2 className="h-4 w-4 shrink-0 text-[#0B2239]" />
+                    <span>Enqopa Technologies PLC</span>
                   </div>
                 </div>
-              ))}
+              </div>
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={() => setInfoModal('contact')}
+                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs font-bold text-white ring-2 ring-[#F59E0B]/70 hover:bg-[#133556]"
+                >
+                  <span>{isAm ? 'አግኙን' : 'Get in Touch'}</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                </button>
+              </div>
+            </div>
+
+            <div className="sm:col-span-5 relative min-h-[180px] overflow-hidden">
+              <img
+                src={ASSETS.tanaBanner}
+                alt="Bahir Dar Lake Tana shoreline"
+                className="h-full w-full object-cover object-center"
+                loading="lazy"
+              />
+              <div
+                aria-hidden="true"
+                className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-white to-transparent"
+              />
+            </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Start Riding CTA */}
-      <section
-        id="download"
-        className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8"
-      >
-        <div className="grid items-center gap-8 rounded-3xl bg-gradient-to-r from-[#0F172A] via-[#133C55] to-[#0F172A] p-8 text-white shadow-lg sm:p-12 lg:grid-cols-2">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FDB82B]/20 px-3 py-1 text-xs font-bold text-[#FDB82B]">
-              <Download className="h-3.5 w-3.5" />
-              {tr(lang, 'Start riding')}
-            </span>
-            <h2 className="mt-4 font-display text-3xl font-extrabold">
-              Ready to ride across Bahir Dar with TarifPay?
-            </h2>
-            <p className="mt-2 text-sm text-slate-300 sm:text-base">
-              Enter a driver code or scan a seat-back QR sticker right now to
-              pick your seat and pay your fare with AddisPay.
-            </p>
-          </div>
+      {/* 8. DEEP NAVY FOOTER */}
+      <footer className="bg-[#0B2239] text-white border-t border-white/10">
+        <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2 shrink-0">
+                <img
+                  src={ASSETS.icon}
+                  alt="TarifPay"
+                  className="h-7 w-auto object-contain"
+                />
+                <span className="font-display text-lg font-extrabold leading-none">
+                  <span className="text-white">Tarif</span>
+                  <span className="text-[#F59E0B]">Pay</span>
+                </span>
+              </div>
+              <p className="text-xs italic text-slate-300 leading-[1.6]">
+                {isAm ? 'ብልህ እና ጥሬ ገንዘብ-አልባ ከተማ በጋራ' : 'Together for a Smarter, Cashless City'}
+              </p>
+            </div>
 
-          <div className="flex flex-wrap gap-3 lg:justify-end">
-            <button
-              type="button"
-              onClick={onOpenApp}
-              className="inline-flex items-center gap-2 rounded-2xl bg-[#FDB82B] px-6 py-3.5 text-sm font-extrabold text-[#2B1D00] shadow-sm transition hover:bg-[#f0aa1e]"
-            >
-              <span>{tr(lang, 'Open app')}</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </section>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300">
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="hover:text-[#F59E0B] transition"
+              >
+                {isAm ? 'የግላዊነት ፖሊሲ' : 'Privacy Policy'}
+              </button>
+              <span className="text-white/25">|</span>
+              <button
+                type="button"
+                onClick={onOpenTerms}
+                className="hover:text-[#F59E0B] transition"
+              >
+                {isAm ? 'የአገልግሎት ውሎች' : 'Terms & Conditions'}
+              </button>
+              <span className="text-white/25">|</span>
+              <button
+                type="button"
+                onClick={onOpenDeleteAccount}
+                className="hover:text-[#F59E0B] transition"
+              >
+                {isAm ? 'መለያ መሰረዝ' : 'Delete Account'}
+              </button>
+            </div>
 
-      {/* Footer */}
-      <footer className="border-t border-amber-100/80 bg-[#FDF8F3]">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 px-4 py-8 text-sm text-slate-500 sm:flex-row sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2.5">
-            <img
-              src={LOGO_SRC}
-              alt="TarifPay"
-              className="h-9 w-auto rounded-lg bg-white p-1 shadow-2xs object-contain"
-            />
-            <span className="font-display text-base font-bold text-slate-900">
-              TarifPay
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-6 text-xs font-medium text-slate-600 sm:gap-8">
-            <button
-              type="button"
-              onClick={onOpenTerms}
-              className="transition hover:text-slate-900"
-            >
-              Terms &amp; Conditions
-            </button>
-            <button
-              type="button"
-              onClick={onOpenPrivacy}
-              className="transition hover:text-slate-900"
-            >
-              Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={onOpenDeleteAccount}
-              className="transition hover:text-slate-900"
-            >
-              Delete account
-            </button>
-          </div>
-
-          <div className="text-xs text-slate-400">
-            &copy; 2026 TarifPay · Bahir Dar, Ethiopia.
+            <div className="text-xs text-slate-400 leading-[1.6]">
+              &copy; 2026 TarifPay &middot; Enqopa Technologies PLC. {isAm ? 'መብቱ በህግ የተጠበቀ ነው።' : 'All rights reserved.'}
+            </div>
           </div>
         </div>
       </footer>
+
+      {/* COMPACT MODAL FOR FAQ / PASSENGERS / DRIVERS / CONTACT */}
+      {infoModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2239]/65 p-4 backdrop-blur-xs"
+          onClick={() => setInfoModal(null)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl bg-white p-6 sm:p-8 text-[#0B2239] shadow-2xl max-h-[85vh] overflow-y-auto leading-[1.6]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-3">
+              <h3 className="font-display text-lg font-extrabold">
+                {infoModal === 'faq' && (isAm ? 'ተደጋጋሚ ጥያቄዎች (FAQ)' : 'Frequently Asked Questions')}
+                {infoModal === 'passenger' && (isAm ? 'ለተሳፋሪዎች መመሪያ' : 'For Passengers')}
+                {infoModal === 'driver' && (isAm ? 'የTarifPay አሽከርካሪ መተግበሪያ' : 'TarifPay Driver App')}
+                {infoModal === 'contact' && (isAm ? 'አግኙን — ባህር ዳር' : 'Contact TarifPay')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInfoModal(null)}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#0B2239]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {infoModal === 'faq' && (
+              <div className="mt-4 space-y-2.5">
+                {FAQ_ITEMS.map((item, idx) => {
+                  const isOpen = openFaqIndex === idx;
+                  return (
+                    <div
+                      key={item.qEn}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs sm:text-sm font-bold text-[#0B2239]"
+                      >
+                        <span>{isAm ? item.qAm : item.qEn}</span>
+                        <ChevronDown
+                          className={`h-4 w-4 shrink-0 transition-transform ${
+                            isOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                      {isOpen && (
+                        <div className="border-t border-slate-200 bg-white px-4 py-3 text-xs leading-[1.6] text-slate-600">
+                          {isAm ? item.aAm : item.aEn}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {infoModal === 'passenger' && (
+              <div className="mt-4 space-y-4 text-sm text-slate-700 leading-[1.6]">
+                <p>
+                  {isAm
+                    ? 'ተሳፋሪዎች ምንም መተግበሪያ ማውረድ አያስፈልጋቸውም። ከወንበሩ ጀርባ ያለውን QR በስልክዎ ካሜራ ይቃኙ ወይም ቀጥታ የአሽከርካሪ መለያውን ያስገቡ።'
+                    : 'Passengers do not need to download any mobile app. Scan the vehicle seat-back QR code with your phone browser or enter the 6-digit Driver ID directly.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInfoModal(null);
+                    onOpenApp();
+                  }}
+                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#F59E0B] px-5 py-2.5 text-sm font-bold text-[#0B2239]"
+                >
+                  <CarFront className="h-4 w-4" />
+                  <span>{isAm ? 'ጉዞ ይቀላቀሉ / መተግበሪያ ክፈት' : 'Join a Ride / Open Passenger App'}</span>
+                </button>
+              </div>
+            )}
+
+            {infoModal === 'driver' && (
+              <div className="mt-4 space-y-3 text-sm text-slate-700 leading-[1.6]">
+                <p>
+                  {isAm
+                    ? 'የTarifPay አሽከርካሪ መተግበሪያ (Android) አሽከርካሪዎች ተሽከርካሪያቸውን (ባጃጅ፣ ላዳ፣ ታክሲ፣ ሜትር ታክሲ፣ ዶልፊን፣ አባዱላ ወይም አውቶብስ)፣ የመቀመጫ ብዛት እና ታሪፍ እንዲያዘጋጁና የራሳቸውን QR እንዲያወርዱ ያስችላል።'
+                    : 'The TarifPay Driver App (Android) lets drivers configure their vehicle type (Bajaji, Lada, Taxi, Meter Taxi, Dolphin, Abadula, or Bus), seat count, and route fares, then download their printable seat-back QR sticker.'}
+                </p>
+                <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 border border-amber-200 leading-[1.6]">
+                  {isAm
+                    ? 'የአሽከርካሪ APK ማውረጃ አገናኝ በባህር ዳር የአሽከርካሪ ምዝገባ ቡድን በኩል ይሰጣል (ለተሳፋሪዎች ምንም መተግበሪያ ማውረድ አያስፈልግም)።'
+                    : 'The Android Driver APK package is distributed during driver onboarding in Bahir Dar (no passenger app download is required).'}
+                </p>
+              </div>
+            )}
+
+            {infoModal === 'contact' && (
+              <div className="mt-4 space-y-3 text-sm text-slate-700 leading-[1.6]">
+                <p className="font-semibold text-[#0B2239]">
+                  Enqopa Technologies PLC — Bahir Dar, Ethiopia
+                </p>
+                <p className="text-xs leading-[1.6] text-slate-600">
+                  {isAm
+                    ? 'TarifPay በEnqopa Technologies PLC በባህር ዳር ከተማ የተገነባ የዲጂታል ትራንስፖርት ክፍያ ስርዓት ነው። ለመለያ መሰረዝ ጥያቄ ከግርጌው "Delete Account" የሚለውን ይጠቀሙ።'
+                    : 'TarifPay is developed in Bahir Dar, Ethiopia by Enqopa Technologies PLC. Public phone and email support channels will be listed here once finalized.'}
+                </p>
+                <div className="pt-1 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoModal(null);
+                      onOpenDeleteAccount();
+                    }}
+                    className="tp-hover-btn rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-[#0B2239] hover:bg-slate-50"
+                  >
+                    Delete Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInfoModal('faq')}
+                    className="tp-hover-btn rounded-full bg-[#0B2239] px-4 py-2 text-xs font-bold text-white hover:bg-[#133556]"
+                  >
+                    View FAQ
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function PreviewSeat({
-  num,
-  color,
-  selected = false,
-}: {
-  num: number;
-  color: string;
-  selected?: boolean;
-}) {
-  return (
-    <div
-      className={`relative flex h-10 w-full items-center justify-center rounded-xl ${color} shadow-2xs ${
-        selected ? 'ring-2 ring-[#FDB82B]' : ''
-      }`}
-    >
-      <span className="flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#FDB82B] text-[9px] font-extrabold text-slate-900">
-        {num}
-      </span>
-    </div>
-  );
-}
+export default LandingPage;

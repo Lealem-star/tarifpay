@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
-import { serializeDriver, serializeTransaction } from '../utils/driverSerializer';
+import { getCommissionConfigRecord } from '../services/commission.service';
+import { requestDriverWithdrawal } from '../services/withdrawal.service';
+import { serializeTransaction } from '../utils/driverSerializer';
 
 export const walletRouter = Router();
 
@@ -11,18 +13,21 @@ walletRouter.use(requireAuth);
 
 const withdrawSchema = z.object({
   amount: z.coerce.number().positive('Enter an amount above 0.'),
+  pin: z.string().regex(/^\d{6}$/, 'Enter your 6-digit PIN to confirm withdrawal.'),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
 });
 
 walletRouter.get(
   '/',
   asyncHandler(async (req, res) => {
-    const [driver, transactions] = await Promise.all([
+    const [driver, transactions, commissionConfig] = await Promise.all([
       prisma.driver.findUnique({ where: { id: req.driverId! } }),
       prisma.transaction.findMany({
         where: { driverId: req.driverId! },
         orderBy: { createdAt: 'desc' },
         take: 50,
       }),
+      getCommissionConfigRecord(),
     ]);
 
     if (!driver) {
@@ -32,6 +37,24 @@ walletRouter.get(
     res.json({
       balance: Number(driver.balance),
       totalIncome: Number(driver.totalIncome),
+      payoutAccount: {
+        type: driver.payoutAccountType,
+        number: driver.payoutAccountNumber,
+        name: driver.payoutAccountName,
+        updatedAt: driver.payoutUpdatedAt
+          ? driver.payoutUpdatedAt.toISOString()
+          : null,
+      },
+      withdrawalConfig: {
+        enabled: Boolean(
+          commissionConfig?.isConfigured && commissionConfig.withdrawalsEnabled,
+        ),
+        minBirr: commissionConfig ? Number(commissionConfig.minWithdrawalBirr) : 50,
+        maxBirr: commissionConfig ? Number(commissionConfig.maxWithdrawalBirr) : 25000,
+        dailyLimitBirr: commissionConfig
+          ? Number(commissionConfig.dailyWithdrawalLimitBirr)
+          : 50000,
+      },
       transactions: transactions.map(serializeTransaction),
     });
   }),
@@ -40,48 +63,28 @@ walletRouter.get(
 walletRouter.post(
   '/withdraw',
   asyncHandler(async (req, res) => {
-    const { amount } = withdrawSchema.parse(req.body);
+    const parsed = withdrawSchema.parse(req.body);
+    const headerKey = req.header('idempotency-key')?.trim();
+    const idempotencyKey = parsed.idempotencyKey || headerKey;
+    if (!idempotencyKey || idempotencyKey.length < 8) {
+      throw new HttpError(
+        400,
+        'An idempotencyKey (body or Idempotency-Key header, min 8 characters) is required.',
+      );
+    }
 
-    const result = await prisma.$transaction(
-      async (tx) => {
-        const driver = await tx.driver.findUnique({ where: { id: req.driverId! } });
-        if (!driver) {
-          throw new HttpError(404, 'Driver not found');
-        }
+    const result = await requestDriverWithdrawal({
+      driverId: req.driverId!,
+      amount: parsed.amount,
+      pin: parsed.pin,
+      idempotencyKey,
+      req,
+    });
 
-        const currentBalance = Number(driver.balance);
-        if (amount > currentBalance) {
-          throw new HttpError(
-            400,
-            `You can withdraw up to ${currentBalance.toLocaleString('en', { maximumFractionDigits: 2 })} Birr.`,
-          );
-        }
-
-        const [updatedDriver, transaction] = await Promise.all([
-          tx.driver.update({
-            where: { id: driver.id },
-            data: {
-              balance: { decrement: amount },
-            },
-          }),
-          tx.transaction.create({
-            data: {
-              driverId: driver.id,
-              type: 'WITHDRAWAL',
-              status: 'COMPLETED',
-              amount,
-            },
-          }),
-        ]);
-
-        return { updatedDriver, transaction };
-      },
-      { maxWait: 15000, timeout: 20000 },
-    );
-
-    res.status(201).json({
-      driver: serializeDriver(result.updatedDriver),
-      transaction: serializeTransaction(result.transaction),
+    res.status(result.idempotentReplay ? 200 : 201).json({
+      idempotentReplay: result.idempotentReplay,
+      driver: result.driver,
+      transaction: result.transaction,
     });
   }),
 );

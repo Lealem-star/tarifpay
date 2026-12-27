@@ -1,44 +1,149 @@
 import {
   ArrowLeftRight,
-  Car,
+  Banknote,
+  FileText,
   Home,
   LayoutDashboard,
-  LogOut,
-  MapPin,
+  RotateCcw,
+  Settings,
+  ShieldCheck,
+  Trophy,
+  User,
   Users,
   X,
 } from 'lucide-react';
 import { LOGO_SRC } from '../../lib/api';
+import type { StaffPermission, StaffRole } from '../../types';
 
-export type AdminPage = 'overview' | 'drivers' | 'trips' | 'transactions' | 'routes';
+export type AdminPage =
+  | 'dashboard'
+  | 'campaigns'
+  | 'drivers'
+  | 'transactions'
+  | 'withdrawals'
+  | 'refunds'
+  | 'users'
+  | 'profile'
+  | 'settings'
+  | 'audit-logs';
 
 interface SidebarProps {
   current: AdminPage;
+  adminRole?: StaffRole;
+  permissions?: StaffPermission[];
   onNavigate: (page: AdminPage) => void;
-  adminEmail: string;
-  onLogout: () => void;
   onGoHome: () => void;
   open: boolean;
   onClose: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: AdminPage; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'drivers', label: 'Drivers', icon: Users },
-  { id: 'trips', label: 'Trips', icon: Car },
-  { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
-  { id: 'routes', label: 'Routes', icon: MapPin },
+const ROLE_BADGE_LABELS: Record<StaffRole, string> = {
+  SUPER_ADMIN: 'System Admin',
+  CEO: 'CEO',
+  OPERATIONS: 'Operational Officer',
+  FINANCE: 'Finance Officer',
+};
+
+const ROLE_BADGE_CLASSES: Record<StaffRole, string> = {
+  SUPER_ADMIN: 'bg-amber-100 text-amber-900',
+  CEO: 'bg-purple-100 text-purple-900',
+  OPERATIONS: 'bg-sky-100 text-sky-900',
+  FINANCE: 'bg-emerald-100 text-emerald-900',
+};
+
+const NAV_ITEMS: Array<{
+  id: AdminPage;
+  label: string;
+  icon: typeof LayoutDashboard;
+  anyOf?: StaffPermission[];
+}> = [
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    icon: LayoutDashboard,
+    anyOf: ['DASHBOARD_VIEW'],
+  },
+  {
+    id: 'campaigns',
+    label: 'Campaigns',
+    icon: Trophy,
+    anyOf: ['CAMPAIGNS_VIEW'],
+  },
+  {
+    id: 'drivers',
+    label: 'Drivers',
+    icon: Users,
+    anyOf: ['DRIVERS_VIEW'],
+  },
+  {
+    id: 'transactions',
+    label: 'Transactions',
+    icon: ArrowLeftRight,
+    anyOf: ['TRANSACTIONS_VIEW'],
+  },
+  {
+    id: 'withdrawals',
+    label: 'Withdrawals',
+    icon: Banknote,
+    anyOf: ['WITHDRAWALS_RECONCILE'],
+  },
+  {
+    id: 'refunds',
+    label: 'Refunds',
+    icon: RotateCcw,
+    anyOf: ['REFUNDS_REQUEST', 'REFUNDS_APPROVE'],
+  },
+  {
+    id: 'users',
+    label: 'Users & Staff',
+    icon: ShieldCheck,
+    anyOf: ['STAFF_MANAGE', 'PASSENGERS_VIEW'],
+  },
+  {
+    id: 'profile',
+    label: 'Profile',
+    icon: User,
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    icon: Settings,
+  },
+  {
+    id: 'audit-logs',
+    label: 'Audit Logs',
+    icon: FileText,
+    anyOf: ['AUDIT_LOGS_VIEW'],
+  },
 ];
+
+// Task-exclusive sidebar tabs per staff role:
+// Tasks owned by other roles appear as short reports on Dashboard instead of tabs.
+export const OWNED_TABS_BY_ROLE: Record<StaffRole, AdminPage[]> = {
+  OPERATIONS: ['dashboard', 'drivers', 'campaigns', 'users', 'profile', 'settings'],
+  FINANCE: ['dashboard', 'transactions', 'withdrawals', 'refunds', 'profile', 'settings'],
+  SUPER_ADMIN: ['dashboard', 'users', 'audit-logs', 'profile', 'settings'],
+  CEO: ['dashboard', 'profile', 'settings'],
+};
 
 export function Sidebar({
   current,
+  adminRole = 'SUPER_ADMIN',
+  permissions = [],
   onNavigate,
-  adminEmail,
-  onLogout,
   onGoHome,
   open,
   onClose,
 }: SidebarProps) {
+  const ownedTabs = new Set(OWNED_TABS_BY_ROLE[adminRole] ?? ['dashboard', 'settings']);
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    if (!ownedTabs.has(item.id)) return false;
+    if (!item.anyOf || item.anyOf.length === 0) return true;
+    return item.anyOf.some((p) => permissions.includes(p));
+  });
+
+  const canManageStaff = permissions.includes('STAFF_MANAGE');
+
   return (
     <>
       {open && (
@@ -48,19 +153,23 @@ export function Sidebar({
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-68 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full w-68 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:shrink-0 lg:translate-x-0 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
             <img
               src={LOGO_SRC}
               alt="TarifPay"
               className="h-10 w-auto object-contain"
             />
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-              Admin
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                ROLE_BADGE_CLASSES[adminRole] ?? 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              {ROLE_BADGE_LABELS[adminRole] ?? 'Staff'}
             </span>
           </div>
           <button
@@ -72,9 +181,11 @@ export function Sidebar({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
+          {visibleItems.map(({ id, label, icon: Icon }) => {
             const active = current === id;
+            const resolvedLabel =
+              id === 'users' && !canManageStaff ? 'Passengers' : label;
             return (
               <button
                 key={id}
@@ -89,33 +200,19 @@ export function Sidebar({
                 }`}
               >
                 <Icon className="h-4.5 w-4.5" />
-                {label}
+                {resolvedLabel}
               </button>
             );
           })}
         </nav>
 
-        <div className="space-y-2 border-t border-slate-100 p-4">
-          <div className="rounded-xl bg-slate-50 p-3 text-xs">
-            <div className="truncate font-semibold text-slate-700">{adminEmail}</div>
-            <div className="mt-1 flex items-center gap-1.5 text-emerald-700">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span>Online</span>
-            </div>
-          </div>
+        <div className="shrink-0 border-t border-slate-100 p-4">
           <button
             onClick={onGoHome}
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
           >
             <Home className="h-3.5 w-3.5" />
             Landing Page
-          </button>
-          <button
-            onClick={onLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign out
           </button>
         </div>
       </aside>

@@ -5,6 +5,7 @@ class DriverModel {
     required this.fullName,
     required this.phone,
     required this.carModel,
+    required this.seatCount,
     required this.plateNumber,
     this.agentCode,
     required this.isVerified,
@@ -20,6 +21,9 @@ class DriverModel {
     required this.totalPassengers,
     required this.totalTrips,
     this.activeRouteId,
+    this.payoutAccountType,
+    this.payoutAccountNumber,
+    this.payoutAccountName,
   });
 
   final String id;
@@ -27,6 +31,7 @@ class DriverModel {
   final String fullName;
   final String phone;
   final String carModel;
+  final int seatCount;
   final String plateNumber;
   final String? agentCode;
   final bool isVerified;
@@ -42,6 +47,9 @@ class DriverModel {
   final int totalPassengers;
   final int totalTrips;
   final String? activeRouteId;
+  final String? payoutAccountType;
+  final String? payoutAccountNumber;
+  final String? payoutAccountName;
 
   factory DriverModel.fromJson(Map<String, dynamic> json) {
     return DriverModel(
@@ -50,6 +58,7 @@ class DriverModel {
       fullName: json['fullName'] as String,
       phone: json['phone'] as String,
       carModel: json['carModel'] as String,
+      seatCount: (json['seatCount'] as num?)?.toInt() ?? 4,
       plateNumber: json['plateNumber'] as String,
       agentCode: json['agentCode'] as String?,
       isVerified: json['isVerified'] as bool? ?? false,
@@ -65,6 +74,9 @@ class DriverModel {
       totalPassengers: (json['totalPassengers'] as num?)?.toInt() ?? 0,
       totalTrips: (json['totalTrips'] as num?)?.toInt() ?? 0,
       activeRouteId: json['activeRouteId'] as String?,
+      payoutAccountType: json['payoutAccountType'] as String?,
+      payoutAccountNumber: json['payoutAccountNumber'] as String?,
+      payoutAccountName: json['payoutAccountName'] as String?,
     );
   }
 }
@@ -244,6 +256,135 @@ class PerformanceModel {
       target: (json['target'] as num).toInt(),
       leaderboard: rawList
           .map((e) => LeaderboardEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class DriverCampaignSummary {
+  const DriverCampaignSummary({
+    required this.id,
+    required this.name,
+    required this.code,
+    this.description,
+    required this.status,
+    required this.startDate,
+    required this.endDate,
+    required this.durationDays,
+    this.prizeName,
+    this.prizeDescription,
+  });
+
+  final String id;
+  final String name;
+  final String code;
+  final String? description;
+  final String status;
+  final DateTime startDate;
+  final DateTime endDate;
+  final int durationDays;
+  final String? prizeName;
+  final String? prizeDescription;
+
+  factory DriverCampaignSummary.fromJson(Map<String, dynamic> json) {
+    final prize = json['prize'] as Map<String, dynamic>?;
+    return DriverCampaignSummary(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      code: json['code'] as String,
+      description: json['description'] as String?,
+      status: json['status'] as String,
+      startDate: DateTime.parse(json['startDate'] as String),
+      endDate: DateTime.parse(json['endDate'] as String),
+      durationDays: (json['durationDays'] as num?)?.toInt() ?? 0,
+      prizeName: prize?['prizeName'] as String?,
+      prizeDescription: prize?['prizeDescription'] as String?,
+    );
+  }
+}
+
+class DriverCampaignEntryModel {
+  const DriverCampaignEntryModel({
+    required this.publicEntryNumber,
+    required this.status,
+    this.tripReference,
+    this.routeReference,
+    this.vehicleReference,
+    required this.issuedAt,
+    this.invalidationReason,
+    required this.campaignName,
+    required this.campaignCode,
+    required this.campaignStatus,
+  });
+
+  final String publicEntryNumber;
+  final String status;
+  final String? tripReference;
+  final String? routeReference;
+  final String? vehicleReference;
+  final DateTime issuedAt;
+  final String? invalidationReason;
+  final String campaignName;
+  final String campaignCode;
+  final String campaignStatus;
+
+  factory DriverCampaignEntryModel.fromJson(Map<String, dynamic> json) {
+    final campaign = json['campaign'] as Map<String, dynamic>? ?? const {};
+    return DriverCampaignEntryModel(
+      publicEntryNumber: json['publicEntryNumber'] as String,
+      status: json['status'] as String,
+      tripReference: json['tripReference'] as String?,
+      routeReference: json['routeReference'] as String?,
+      vehicleReference: json['vehicleReference'] as String?,
+      issuedAt: DateTime.parse(json['issuedAt'] as String),
+      invalidationReason: json['invalidationReason'] as String?,
+      campaignName: campaign['name'] as String? ?? '',
+      campaignCode: campaign['code'] as String? ?? '',
+      campaignStatus: campaign['status'] as String? ?? '',
+    );
+  }
+}
+
+class DriverEntriesResponse {
+  const DriverEntriesResponse({
+    this.activeCampaign,
+    this.closedCampaign,
+    required this.isVerified,
+    required this.hasVehicle,
+    required this.hasActiveRoute,
+    required this.totalValidEntries,
+    required this.entries,
+  });
+
+  final DriverCampaignSummary? activeCampaign;
+  final DriverCampaignSummary? closedCampaign;
+  final bool isVerified;
+  final bool hasVehicle;
+  final bool hasActiveRoute;
+  final int totalValidEntries;
+  final List<DriverCampaignEntryModel> entries;
+
+  factory DriverEntriesResponse.fromJson(Map<String, dynamic> json) {
+    final activeRaw = json['activeCampaign'] as Map<String, dynamic>?;
+    final closedRaw = json['closedCampaign'] as Map<String, dynamic>?;
+    final elig = json['driverEligibility'] as Map<String, dynamic>? ?? const {};
+    final rawEntries = json['entries'] as List<dynamic>? ?? const [];
+
+    return DriverEntriesResponse(
+      activeCampaign: activeRaw != null
+          ? DriverCampaignSummary.fromJson(activeRaw)
+          : null,
+      closedCampaign: closedRaw != null
+          ? DriverCampaignSummary.fromJson(closedRaw)
+          : null,
+      isVerified: elig['isVerified'] as bool? ?? false,
+      hasVehicle: elig['hasVehicle'] as bool? ?? false,
+      hasActiveRoute: elig['hasActiveRoute'] as bool? ?? false,
+      totalValidEntries: (json['totalValidEntries'] as num?)?.toInt() ?? 0,
+      entries: rawEntries
+          .map(
+            (e) => DriverCampaignEntryModel.fromJson(e as Map<String, dynamic>),
+          )
           .toList(),
     );
   }

@@ -35,6 +35,14 @@ export function isAddisPayLiveConfigured(): boolean {
 }
 
 /**
+ * Automated AddisPay B2C payout dispatch stays disabled by default until an
+ * official verified payout endpoint adapter from devportal.addispay.et is wired.
+ */
+export function isAddisPayPayoutEnabled(): boolean {
+  return env.ADDISPAY_PAYOUT_ENABLED === 'true' && isAddisPayLiveConfigured();
+}
+
+/**
  * Calls AddisPay Checkout API v2 (`POST /checkout-api/v2/create-order`) in live mode,
  * or returns a deterministic sandbox payload when `ADDISPAY_MODE=sandbox_mock`.
  */

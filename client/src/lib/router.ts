@@ -7,8 +7,35 @@ export type AppRoute =
   | 'privacy'
   | 'delete-account';
 
+export type AdminRoutePage =
+  | 'dashboard'
+  | 'campaigns'
+  | 'drivers'
+  | 'transactions'
+  | 'withdrawals'
+  | 'refunds'
+  | 'users'
+  | 'profile'
+  | 'settings'
+  | 'audit-logs';
+
+const VALID_ADMIN_PAGES = new Set<AdminRoutePage>([
+  'dashboard',
+  'campaigns',
+  'drivers',
+  'transactions',
+  'withdrawals',
+  'refunds',
+  'users',
+  'profile',
+  'settings',
+  'audit-logs',
+]);
+
 export interface ParsedRoute {
   route: AppRoute;
+  adminPage: AdminRoutePage;
+  adminPrefix: 'admin@tarif' | 'staff';
   driverCode: string | null;
   merchOrderId: string | null;
 }
@@ -19,13 +46,34 @@ function cleanDriverCode(raw: string | null): string | null {
   return cleaned || null;
 }
 
+function parseAdminRoutePageWithPrefix(
+  normalizedPath: string,
+  prefix: 'admin@tarif' | 'staff',
+): AdminRoutePage {
+  const sub = normalizedPath
+    .slice(prefix.length)
+    .replace(/^\/+/, '')
+    .split('/')[0];
+  if (sub === 'overview') return 'dashboard';
+  if (VALID_ADMIN_PAGES.has(sub as AdminRoutePage)) {
+    return sub as AdminRoutePage;
+  }
+  return 'dashboard';
+}
+
 /**
- * Parses both `window.location.hash` (`#/home`, `#/login?driver=...`, `#/app`, `#/admin`)
+ * Parses both `window.location.hash` (`#/home`, `#/login?driver=...`, `#/app`, `#/staff`, `#/admin@tarif`)
  * and `window.location.search` (`?driver=...`) so QR scan URLs work uniformly.
  */
 export function parseHashRoute(): ParsedRoute {
   if (typeof window === 'undefined') {
-    return { route: 'home', driverCode: null, merchOrderId: null };
+    return {
+      route: 'home',
+      adminPage: 'dashboard',
+      adminPrefix: 'admin@tarif',
+      driverCode: null,
+      merchOrderId: null,
+    };
   }
 
   const rawHash = window.location.hash || '';
@@ -57,6 +105,8 @@ export function parseHashRoute(): ParsedRoute {
     null;
 
   let route: AppRoute = 'home';
+  let adminPage: AdminRoutePage = 'dashboard';
+  let adminPrefix: 'admin@tarif' | 'staff' = 'admin@tarif';
   if (normalizedPath === 'login') {
     route = 'login';
   } else if (
@@ -71,6 +121,15 @@ export function parseHashRoute(): ParsedRoute {
     normalizedPath.startsWith('admin@tarif/')
   ) {
     route = 'admin';
+    adminPrefix = 'admin@tarif';
+    adminPage = parseAdminRoutePageWithPrefix(normalizedPath, 'admin@tarif');
+  } else if (
+    normalizedPath === 'staff' ||
+    normalizedPath.startsWith('staff/')
+  ) {
+    route = 'admin';
+    adminPrefix = 'staff';
+    adminPage = parseAdminRoutePageWithPrefix(normalizedPath, 'staff');
   } else if (
     normalizedPath === 'policy/terms' ||
     normalizedPath === 'terms'
@@ -90,15 +149,20 @@ export function parseHashRoute(): ParsedRoute {
     route = 'home';
   }
 
-  return { route, driverCode, merchOrderId };
+  return { route, adminPage, adminPrefix, driverCode, merchOrderId };
 }
 
 /**
- * Navigates to a hash route (`#/home`, `#/login`, `#/app`, `#/admin`) with optional query params.
+ * Navigates to a hash route (`#/home`, `#/login`, `#/app`, `#/staff/dashboard`, `#/admin@tarif/dashboard`) with optional query params.
  */
 export function navigateHash(
   route: AppRoute,
-  params?: { driver?: string | null; merchOrderId?: string | null },
+  params?: {
+    driver?: string | null;
+    merchOrderId?: string | null;
+    adminPage?: AdminRoutePage;
+    adminPrefix?: 'admin@tarif' | 'staff';
+  },
   replace = false,
 ): void {
   if (typeof window === 'undefined') return;
@@ -111,7 +175,7 @@ export function navigateHash(
   }
   const routeSegment =
     route === 'admin'
-      ? 'admin@tarif'
+      ? `${params?.adminPrefix ?? 'admin@tarif'}/${params?.adminPage ?? 'dashboard'}`
       : route === 'terms'
         ? 'policy/terms'
         : route === 'privacy'

@@ -9,6 +9,8 @@ import {
   createAddisPayOrder,
   isAddisPayLiveConfigured,
 } from '../services/addispay.service';
+import { invalidateEntriesForPaymentOrder } from '../services/campaign.service';
+import { assertLivePaymentsCommissionConfigured } from '../services/commission.service';
 import { settlePaymentOrder } from '../services/paymentSettlement.service';
 import {
   decodeOrderSeatsAndStop,
@@ -28,8 +30,8 @@ const passengerPhoneSchema = z
 
 const preOrderSchema = z.object({
   driverCode: z.string().trim().min(4),
-  seatNumber: z.coerce.number().int().min(1).max(40).optional(),
-  seatNumbers: z.array(z.coerce.number().int().min(1).max(40)).max(40).optional(),
+  seatNumber: z.coerce.number().int().min(1).max(60).optional(),
+  seatNumbers: z.array(z.coerce.number().int().min(1).max(60)).max(60).optional(),
   amount: z.coerce.number().positive('Enter an amount above 0.').optional(),
   stopId: z.string().trim().optional(),
   phone: passengerPhoneSchema.optional(),
@@ -57,8 +59,10 @@ addispayRouter.post(
     const input = preOrderSchema.parse(req.body);
     const driverCode = cleanDriverCode(input.driverCode);
 
+    await assertLivePaymentsCommissionConfigured();
+
     const driver = await prisma.driver.findUnique({ where: { driverCode } });
-    if (!driver || !driver.isVerified) {
+    if (!driver || !driver.isVerified || driver.isSuspended) {
       throw new HttpError(404, 'Driver not found or not verified.');
     }
 
@@ -110,7 +114,7 @@ addispayRouter.post(
       const webOpenId = `web_${input.phone}`;
       const existingPassenger = await prisma.passenger.findFirst({
         where: {
-          OR: [{ telebirrOpenId: webOpenId }, { phone: input.phone }],
+          OR: [{ externalId: webOpenId }, { phone: input.phone }],
         },
       });
 
@@ -134,7 +138,7 @@ addispayRouter.post(
           })
         : await prisma.passenger.create({
             data: {
-              telebirrOpenId: webOpenId,
+              externalId: webOpenId,
               fullName: cleanName!,
               phone: input.phone,
             },
@@ -282,6 +286,17 @@ addispayRouter.post(
         req,
         details: merchOrderId,
       });
+    } else if (
+      statusRaw === 'refunded' ||
+      statusRaw === 'reversed' ||
+      statusRaw === 'chargeback'
+    ) {
+      await invalidateEntriesForPaymentOrder({
+        merchOrderId,
+        reason: `Gateway webhook status: ${statusRaw}`,
+        adminEmail: 'SYSTEM',
+        ip: req.ip ?? null,
+      }).catch(() => undefined);
     } else if (statusRaw === 'failed' || statusRaw === 'error' || statusRaw === 'cancelled') {
       await prisma.paymentOrder.updateMany({
         where: { merchOrderId, status: 'PENDING' },
@@ -334,6 +349,7 @@ addispayRouter.get(
     const order = await prisma.paymentOrder.findUnique({
       where: { merchOrderId },
       select: {
+        id: true,
         merchOrderId: true,
         status: true,
         amount: true,
@@ -342,6 +358,14 @@ addispayRouter.get(
         passengerId: true,
         paidAt: true,
         createdAt: true,
+        campaignEntries: {
+          orderBy: { sequenceNumber: 'asc' },
+          select: {
+            publicEntryNumber: true,
+            status: true,
+            seatNumber: true,
+          },
+        },
       },
     });
 
@@ -353,10 +377,6 @@ addispayRouter.get(
       order.seatNumber,
       order.stopId,
     );
-    const coinsEarned =
-      order.status === 'PAID' && order.passengerId
-        ? 10 * Math.max(1, seatNumbers.length)
-        : 0;
 
     res.json({
       merchOrderId: order.merchOrderId,
@@ -364,7 +384,8 @@ addispayRouter.get(
       amount: Number(order.amount),
       seatNumber: order.seatNumber,
       seatNumbers,
-      coinsEarned,
+      coinsEarned: 0,
+      campaignEntries: order.campaignEntries,
       paidAt: order.paidAt ? order.paidAt.toISOString() : null,
       createdAt: order.createdAt.toISOString(),
     });

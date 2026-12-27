@@ -1,26 +1,41 @@
 const List<String> kCarModels = [
-  'Bajaj (Tripod)',
-  'Toyota 5L',
-  'Dolphin',
-  'Abadulla',
-  'Special Taxi 1',
+  'Bajaji',
+  'Lada',
+  'Taxi',
   'Meter Taxi',
+  'Dolphin',
+  'Abadula',
   'Bus',
 ];
+
+String canonicalCarModel(String raw) {
+  final n = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  if (n.contains('bajaj') || n.contains('tripod')) return 'Bajaji';
+  if (n == 'lada') return 'Lada';
+  if (n.contains('meter taxi')) return 'Meter Taxi';
+  if (n == 'taxi' || n.contains('special taxi')) return 'Taxi';
+  if (n.contains('dolphin') || n.contains('toyota 5l')) return 'Dolphin';
+  if (n.contains('abadul')) return 'Abadula';
+  if (n.contains('bus')) return 'Bus';
+  return kCarModels.first;
+}
 
 int seatCountForCarModel(String carModel) {
   final normalized = carModel.trim().toLowerCase();
   if (normalized.contains('bajaj') || normalized.contains('tripod')) return 3;
-  if (normalized.contains('meter taxi') || normalized.contains('special taxi')) {
-    return 5;
+  if (normalized == 'lada' ||
+      normalized == 'taxi' ||
+      normalized.contains('meter taxi') ||
+      normalized.contains('special taxi')) {
+    return 4;
   }
   if (normalized.contains('bus')) return 20;
   if (normalized.contains('toyota 5l') ||
       normalized.contains('dolphin') ||
-      normalized.contains('abadulla')) {
+      normalized.contains('abadul')) {
     return 12;
   }
-  return 5;
+  return 4;
 }
 
 String normalizePhone(String raw) {

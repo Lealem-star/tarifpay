@@ -3,9 +3,9 @@ import {
   ArrowLeft,
   Car,
   CheckCircle2,
-  Coins,
   IdCard,
   RefreshCw,
+  Ticket,
   User,
   WifiOff,
   X,
@@ -22,15 +22,10 @@ import {
   tr,
   verifyPaymentOrder,
 } from '../lib/api';
-import {
-  getTelebirrAuthCode,
-  isRunningInsideSuperApp,
-  showNativeToast,
-} from '../lib/telebirrBridge';
 import { JoinTaxiPage } from '../pages/passenger/JoinTaxiPage';
 import {
+  PassengerEntriesPage,
   PassengerProfilePage,
-  TarifPayCoinPage,
   TravelHistoryPage,
 } from '../pages/passenger/ProfileAndCoinsPages';
 import type {
@@ -47,7 +42,7 @@ type MiniPage =
   | 'dashboard'
   | 'profile'
   | 'history'
-  | 'coins';
+  | 'entries';
 
 interface DriverPrefetchEntry {
   code: string;
@@ -115,7 +110,6 @@ export function PassengerApp({
 
   const showToast = useCallback((text: string, ok = false) => {
     setToast({ text, ok });
-    showNativeToast(text, ok);
     window.setTimeout(() => setToast(null), 3500);
   }, []);
 
@@ -140,24 +134,6 @@ export function PassengerApp({
     const existing = getPassengerToken();
     if (existing) {
       await loadPassengerMe();
-      return;
-    }
-
-    if (isRunningInsideSuperApp()) {
-      try {
-        const { authCode } = await getTelebirrAuthCode();
-        const res = await apiRequest<{
-          token: string;
-          passenger: PassengerProfile;
-        }>('/telebirr/auth', {
-          method: 'POST',
-          body: JSON.stringify({ authCode }),
-        });
-        setPassengerToken(res.token);
-        setPassenger(res.passenger);
-      } catch {
-        // Still allow direct driver lookup & AddisPay phone checkout
-      }
     }
   }, [loadPassengerMe]);
 
@@ -205,10 +181,12 @@ export function PassengerApp({
         const check = await verifyPaymentOrder(orderId);
         if (check.status === 'PAID') {
           savePendingOrder(null);
-          showToast(
-            `Payment verified! +${check.coinsEarned || 10} TarifPay coin`,
-            true,
-          );
+          const issued = check.campaignEntries ?? [];
+          const msg =
+            issued.length > 0
+              ? `Payment verified! Lottery ${issued.length > 1 ? 'entries' : 'entry'}: ${issued.map((e) => e.publicEntryNumber).join(', ')}`
+              : 'Payment verified!';
+          showToast(msg, true);
           await loadPassengerMe();
           if (pending?.driverCode) {
             await joinDriver(pending.driverCode);
@@ -285,8 +263,8 @@ export function PassengerApp({
     setPaySheetOpen(true);
   }
 
-  function handleOpenProtectedPage(target: 'coins' | 'profile') {
-    if (!getPassengerToken() && !isRunningInsideSuperApp()) {
+  function handleOpenProtectedPage(target: 'entries' | 'profile') {
+    if (!getPassengerToken()) {
       onRequireLogin(lookup?.driver.driverCode ?? initialDriverCode);
       return;
     }
@@ -299,12 +277,7 @@ export function PassengerApp({
     savePendingOrder(null);
     setLookup(null);
     setPassenger(null);
-    if (isRunningInsideSuperApp()) {
-      setPage('join');
-      void ensureAuthenticated();
-    } else {
-      onRequireLogin(null);
-    }
+    onRequireLogin(null);
   }
 
   function handleLeaveTrip() {
@@ -324,7 +297,7 @@ export function PassengerApp({
             type="button"
             onClick={() => {
               if (page === 'history') setPage('profile');
-              else if (page === 'coins' || page === 'profile') {
+              else if (page === 'entries' || page === 'profile') {
                 setPage(lookup ? 'dashboard' : 'join');
               } else if (page !== 'join') {
                 handleLeaveTrip();
@@ -537,7 +510,7 @@ export function PassengerApp({
                     showToast('Profile updated', true);
                   }}
                   onChangeLang={onChangeLang}
-                  onOpenCoins={() => setPage('coins')}
+                  onOpenEntries={() => setPage('entries')}
                   onOpenHistory={() => setPage('history')}
                   onLogout={handleLogout}
                 />
@@ -551,12 +524,8 @@ export function PassengerApp({
                 />
               )}
 
-              {page === 'coins' && passenger && (
-                <TarifPayCoinPage
-                  lang={lang}
-                  passenger={passenger}
-                  travels={travels}
-                />
+              {page === 'entries' && passenger && (
+                <PassengerEntriesPage lang={lang} />
               )}
             </div>
           )}
@@ -592,21 +561,21 @@ export function PassengerApp({
 
           <button
             type="button"
-            onClick={() => handleOpenProtectedPage('coins')}
+            onClick={() => handleOpenProtectedPage('entries')}
             className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold transition ${
-              page === 'coins'
+              page === 'entries'
                 ? 'text-[#D99B00]'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
             <span
               className={`flex h-8 w-12 items-center justify-center rounded-full transition ${
-                page === 'coins' ? 'bg-amber-100 text-[#B45309]' : ''
+                page === 'entries' ? 'bg-amber-100 text-[#B45309]' : ''
               }`}
             >
-              <Coins className="h-5 w-5" />
+              <Ticket className="h-5 w-5" />
             </span>
-            <span>{lang === 'am' ? 'ኮይን' : 'Coins'}</span>
+            <span>{lang === 'am' ? 'ዕጣዎቼ' : 'My Entries'}</span>
           </button>
 
           <button
@@ -641,9 +610,13 @@ export function PassengerApp({
             initialPhone={passenger?.phone ?? null}
             onClose={() => setPaySheetOpen(false)}
             onError={(msg) => showToast(msg)}
-            onPaid={async (coinsEarned) => {
+            onPaid={async (campaignEntries) => {
               setPaySheetOpen(false);
-              showToast(`Payment successful! +${coinsEarned} TarifPay coin`, true);
+              const msg =
+                campaignEntries.length > 0
+                  ? `Payment successful! Lottery ${campaignEntries.length > 1 ? 'entries' : 'entry'}: ${campaignEntries.map((e) => e.publicEntryNumber).join(', ')}`
+                  : 'Payment successful!';
+              showToast(msg, true);
               await Promise.all([
                 joinDriver(lookup.driver.driverCode),
                 loadPassengerMe(),

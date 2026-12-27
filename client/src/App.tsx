@@ -1,8 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { PassengerApp } from './apps/PassengerApp';
 import { safeStorageGet, safeStorageSet } from './lib/api';
-import { navigateHash, parseHashRoute, type ParsedRoute } from './lib/router';
-import { isRunningInsideSuperApp } from './lib/telebirrBridge';
+import {
+  navigateHash,
+  parseHashRoute,
+  type AdminRoutePage,
+  type ParsedRoute,
+} from './lib/router';
 import type { LegalTab } from './pages/LegalDocumentsPage';
 import type { Lang, PassengerProfile } from './types';
 
@@ -43,11 +47,6 @@ function RouteLoadingFallback() {
 function resolveInitialRoute(): ParsedRoute {
   const parsed = parseHashRoute();
 
-  // If running inside SuperApp container, jump straight to Mini App
-  if (isRunningInsideSuperApp() && parsed.route === 'home') {
-    return { ...parsed, route: 'app' };
-  }
-
   // When a passenger scans a driver QR code (e.g. ?driver=380058), go directly
   // to the passenger seat selection screen — phone is filled during AddisPay checkout.
   if (parsed.driverCode && parsed.route !== 'admin') {
@@ -84,19 +83,57 @@ export function App() {
       searchParams.has('merchOrderId') ||
       searchParams.has('orderId');
 
-    if (routeState.route !== current.route || hasSearchRouteParams) {
+    const rawHashLower = (window.location.hash || '').toLowerCase();
+    const needsAdminCanonicalSubpath =
+      routeState.route === 'admin' &&
+      (rawHashLower === '#/admin@tarif' ||
+        rawHashLower === '#/admin@tarif/' ||
+        rawHashLower === '#/admin@tarif/overview' ||
+        rawHashLower === '#/staff' ||
+        rawHashLower === '#/staff/' ||
+        rawHashLower === '#/staff/overview');
+
+    if (
+      routeState.route !== current.route ||
+      hasSearchRouteParams ||
+      needsAdminCanonicalSubpath
+    ) {
       navigateHash(
         routeState.route,
         {
           driver: routeState.driverCode,
           merchOrderId: routeState.merchOrderId,
+          ...(routeState.route === 'admin'
+            ? {
+                adminPage: routeState.adminPage,
+                adminPrefix: routeState.adminPrefix,
+              }
+            : {}),
         },
         true,
       );
     }
 
     const onHashChange = () => {
-      setRouteState(parseHashRoute());
+      const next = parseHashRoute();
+      const nextHashLower = (window.location.hash || '').toLowerCase();
+      if (
+        next.route === 'admin' &&
+        (nextHashLower === '#/admin@tarif' ||
+          nextHashLower === '#/admin@tarif/' ||
+          nextHashLower === '#/admin@tarif/overview' ||
+          nextHashLower === '#/staff' ||
+          nextHashLower === '#/staff/' ||
+          nextHashLower === '#/staff/overview')
+      ) {
+        navigateHash(
+          'admin',
+          { adminPage: next.adminPage, adminPrefix: next.adminPrefix },
+          true,
+        );
+        return;
+      }
+      setRouteState(next);
     };
 
     window.addEventListener('hashchange', onHashChange);
@@ -130,10 +167,26 @@ export function App() {
     window.scrollTo({ top: 0 });
   }, []);
 
+  const selectAdminPage = useCallback(
+    (nextPage: AdminRoutePage) => {
+      navigateHash('admin', {
+        adminPage: nextPage,
+        adminPrefix: routeState.adminPrefix,
+      });
+    },
+    [routeState.adminPrefix],
+  );
+
   if (routeState.route === 'admin') {
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
-        <AdminApp onGoHome={goHome} />
+        <AdminApp
+          adminPage={routeState.adminPage}
+          onSelectPage={selectAdminPage}
+          onGoHome={goHome}
+          lang={lang}
+          onToggleLang={toggleLang}
+        />
       </Suspense>
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -292,6 +293,7 @@ class AppController extends ChangeNotifier {
     required String phone,
     required String pin,
     required String carModel,
+    required int seatCount,
     required String plateNumber,
     String? agentCode,
   }) async {
@@ -301,6 +303,7 @@ class AppController extends ChangeNotifier {
         'phone': phone,
         'pin': pin,
         'carModel': carModel,
+        'seatCount': seatCount,
         'plateNumber': plateNumber,
         if (agentCode != null && agentCode.trim().isNotEmpty)
           'agentCode': agentCode.trim(),
@@ -583,8 +586,18 @@ class AppController extends ChangeNotifier {
       _driver = DriverModel.fromJson(res['driver'] as Map<String, dynamic>);
       _activeTrip = null;
       notifyListeners();
+      final campaignEntry = res['campaignEntry'] as Map<String, dynamic>?;
+      final issuedNumber = campaignEntry?['entryNumber'] as String?;
+      if (campaignEntry?['issued'] == true && issuedNumber != null) {
+        showToast('Trip finished · Lottery entry $issuedNumber issued!', isSuccess: true);
+      }
       return true;
     });
+  }
+
+  Future<DriverEntriesResponse> fetchDriverEntries() async {
+    final res = await _api.get('/campaigns/driver/entries');
+    return DriverEntriesResponse.fromJson(res);
   }
 
   Future<void> resetTrip() async {
@@ -620,14 +633,62 @@ class AppController extends ChangeNotifier {
     });
   }
 
-  Future<bool> withdraw(double amount) async {
+  Future<bool> withdraw({
+    required double amount,
+    required String pin,
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ??
+        'wd_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(999999).toString().padLeft(6, '0')}';
     return _runBusy(() async {
-      final res = await _api.post('/wallet/withdraw', body: {'amount': amount});
+      final res = await _api.post('/wallet/withdraw', body: {
+        'amount': amount,
+        'pin': pin,
+        'idempotencyKey': key,
+      });
       _driver = DriverModel.fromJson(res['driver'] as Map<String, dynamic>);
       final tx = TransactionModel.fromJson(res['transaction'] as Map<String, dynamic>);
-      _transactions = [tx, ..._transactions];
+      final alreadyListed = _transactions.any((t) => t.id == tx.id);
+      if (!alreadyListed) {
+        _transactions = [tx, ..._transactions];
+      }
       notifyListeners();
       showToast('Withdrawal requested', isSuccess: true);
+      return true;
+    });
+  }
+
+  Future<String?> requestPayoutAccountOtp(String pin) async {
+    String? devOtp;
+    final ok = await _runBusy(() async {
+      final res = await _api.post('/driver/payout-account/request-otp', body: {
+        'pin': pin,
+      });
+      devOtp = res['devOtp'] as String?;
+      showToast('Verification OTP sent to your phone', isSuccess: true);
+      return true;
+    });
+    return ok ? devOtp : null;
+  }
+
+  Future<bool> updatePayoutAccount({
+    required String payoutAccountType,
+    required String payoutAccountNumber,
+    required String payoutAccountName,
+    required String pin,
+    required String otpCode,
+  }) async {
+    return _runBusy(() async {
+      final res = await _api.patch('/driver/payout-account', body: {
+        'payoutAccountType': payoutAccountType,
+        'payoutAccountNumber': payoutAccountNumber,
+        'payoutAccountName': payoutAccountName,
+        'pin': pin,
+        'otpCode': otpCode,
+      });
+      _driver = DriverModel.fromJson(res['driver'] as Map<String, dynamic>);
+      notifyListeners();
+      showToast('Payout account saved', isSuccess: true);
       return true;
     });
   }
@@ -696,12 +757,14 @@ class AppController extends ChangeNotifier {
   Future<bool> updateProfile({
     required String fullName,
     required String carModel,
+    required int seatCount,
     required String plateNumber,
   }) async {
     return _runBusy(() async {
       await _api.patch('/driver/profile', body: {
         'fullName': fullName,
         'carModel': carModel,
+        'seatCount': seatCount,
         'plateNumber': plateNumber,
       });
       await refreshSession();

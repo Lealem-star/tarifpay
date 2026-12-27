@@ -302,8 +302,9 @@ class _DashboardTabState extends State<DashboardTab> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final muted = isDark ? AppColors.mutedDark : AppColors.mutedLight;
 
-    final carModel = driver?.carModel ?? 'Meter Taxi';
-    final expectedSeats = trip?.seatCount ?? seatCountForCarModel(carModel);
+    final carModel = driver?.carModel ?? 'Taxi';
+    final expectedSeats =
+        trip?.seatCount ?? driver?.seatCount ?? seatCountForCarModel(carModel);
     final rawSeats = trip?.seats ?? const <bool>[];
     final seats = List<bool>.generate(
       expectedSeats,
@@ -653,7 +654,8 @@ class _VehicleSeatMap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final normalized = carModel.trim().toLowerCase();
-    if (normalized.contains('bajaj') || normalized.contains('tripod')) {
+    if ((normalized.contains('bajaj') || normalized.contains('tripod')) &&
+        seats.length <= 4) {
       return _BajajSeatMap(tripOn: tripOn, seats: seats);
     }
     if (seats.length <= 5) {
@@ -748,17 +750,17 @@ class _BajajSeatMap extends StatelessWidget {
                             ],
                           ),
                         ),
-                        // 3 rear passenger seats (Tripod / Bajaj)
+                        // Rear passenger seats (Bajaji / Tripod)
                         Expanded(
                           flex: 5,
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
-                              for (var i = 0; i < 3; i++)
+                              for (var i = 0; i < seats.length; i++)
                                 Expanded(
                                   child: _ReadOnlySeatTile(
                                     index: i,
-                                    paid: i < seats.length && seats[i],
+                                    paid: seats[i],
                                     tripOn: tripOn,
                                     compact: true,
                                   ),
@@ -869,50 +871,58 @@ class _FiveSeatTaxiMap extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: _ReadOnlySeatTile(
-                                  index: 1,
-                                  paid: seats.length > 1 && seats[1],
-                                  tripOn: tripOn,
+                        if (seats.length > 1) ...[
+                          const SizedBox(height: 10),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _ReadOnlySeatTile(
+                                    index: 1,
+                                    paid: seats[1],
+                                    tripOn: tripOn,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _ReadOnlySeatTile(
-                                  index: 2,
-                                  paid: seats.length > 2 && seats[2],
-                                  tripOn: tripOn,
-                                ),
-                              ),
-                            ],
+                                if (seats.length > 2) ...[
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _ReadOnlySeatTile(
+                                      index: 2,
+                                      paid: seats[2],
+                                      tripOn: tripOn,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: _ReadOnlySeatTile(
-                                  index: 3,
-                                  paid: seats.length > 3 && seats[3],
-                                  tripOn: tripOn,
+                        ],
+                        if (seats.length > 3) ...[
+                          const SizedBox(height: 10),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _ReadOnlySeatTile(
+                                    index: 3,
+                                    paid: seats[3],
+                                    tripOn: tripOn,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _ReadOnlySeatTile(
-                                  index: 4,
-                                  paid: seats.length > 4 && seats[4],
-                                  tripOn: tripOn,
-                                ),
-                              ),
-                            ],
+                                if (seats.length > 4) ...[
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _ReadOnlySeatTile(
+                                      index: 4,
+                                      paid: seats[4],
+                                      tripOn: tripOn,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),

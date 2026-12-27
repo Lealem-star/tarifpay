@@ -19,6 +19,7 @@ export function VehicleSeatSelector({
   const isBajaj = normalized.includes('bajaj') || normalized.includes('tripod');
 
   if (isBajaj) {
+    const bajajSeats = Math.max(1, seats.length);
     return (
       <div className="relative mx-auto w-72 pt-5">
         <div className="mx-auto h-6 w-10 rounded-t-xl bg-slate-900" />
@@ -28,8 +29,18 @@ export function VehicleSeatSelector({
               <div className="mb-2 h-2 w-16 rounded-full bg-slate-900" />
               <div className="h-12 w-14 rounded-xl border-[3px] border-slate-900 bg-[#3D6AA5]" />
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {[1, 2, 3].map((num) => (
+            <div
+              className={`grid gap-2 ${
+                bajajSeats === 1
+                  ? 'grid-cols-1'
+                  : bajajSeats === 2
+                    ? 'grid-cols-2'
+                    : bajajSeats === 3
+                      ? 'grid-cols-3'
+                      : 'grid-cols-2'
+              }`}
+            >
+              {Array.from({ length: bajajSeats }, (_, idx) => idx + 1).map((num) => (
                 <SeatButton
                   key={num}
                   num={num}
@@ -48,6 +59,8 @@ export function VehicleSeatSelector({
   }
 
   if (seats.length <= 5) {
+    const total = Math.max(1, seats.length);
+    const rearSeats = Array.from({ length: Math.max(0, total - 1) }, (_, idx) => idx + 2);
     return (
       <div className="relative mx-auto w-76">
         <div className="absolute top-[28%] -left-3 h-7 w-6 rounded-l-lg border-[3px] border-slate-900 bg-slate-600" />
@@ -65,7 +78,7 @@ export function VehicleSeatSelector({
                 disabled={disabled}
                 onSelect={() => onToggleSeat(1)}
               />
-              {[2, 3, 4, 5].map((num) => (
+              {rearSeats.map((num) => (
                 <SeatButton
                   key={num}
                   num={num}

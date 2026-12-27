@@ -9,7 +9,6 @@ Full-stack **TarifPay** platform:
   - `src/routes/trips.routes.ts` — `/api/v1/trips` (`start`, `active/finish`, `active/reset`, `active/pay`)
   - `src/routes/wallet.routes.ts` — `/api/v1/wallet` (`GET /`, `withdraw`)
   - `src/routes/addispay.routes.ts` — `/api/v1/addispay` (`pre-order`, `notify`, `orders/:merchOrderId`, `sandbox-confirm`)
-  - `src/routes/telebirr.routes.ts` — `/api/v1/telebirr` (`auth`, `pre-order`, `notify`, `orders/:merchOrderId`, `sandbox-confirm`)
   - `src/routes/passenger.routes.ts` — `/api/v1/passenger` (`auth/login`, `driver/:code`, `next-stop`, `me`, `delete-account-request`)
   - `src/routes/admin.routes.ts` — `/api/v1/admin`
 - `mobile/` — Flutter driver application (`TarifPay`)
@@ -17,12 +16,12 @@ Full-stack **TarifPay** platform:
   - `lib/features/dashboard/` — Volume alert & diagnostic modal, route swap/edit fare, live seat map + Basic custom amount mode, live SSE sync + TTS voice announcements, and Performance sheet
   - `lib/features/wallet/` — TarifPay account card, balance visibility toggle, withdrawal sheet, and transaction history
   - `lib/features/routes/` — Create routes with mid-route stops, activate, edit, and delete routes
-  - `lib/features/profile/` — Driver ID card, Telebirr QR poster sheet, edit profile, change PIN, payment mode/offline/notification/theme settings, statistics, logout, and delete account
+  - `lib/features/profile/` — Driver ID card, AddisPay QR poster sheet, edit profile, change PIN, payment mode/offline/notification/theme settings, statistics, logout, and delete account
 - `client/` — Unified React 19 + Vite 6 + Tailwind CSS v4 web application combining:
-  - `#/home` — TarifPay landing page (`https://lekfel.com/#/home`)
-  - `#/login` — Passenger Phone + OTP authentication (browser/QR scan flow)
-  - `#/app` — Passenger Telebirr H5 Mini App & web ride/payment experience (`h5-macle` compatible)
-  - `#/admin@tarif` — TarifPay Admin Console (Overview, Drivers, Trips, Transactions, Routes)
+  - `#/home` — TarifPay landing page
+  - `#/login` — Passenger Phone authentication
+  - `#/app` — Passenger AddisPay H5 Mini App & web ride/payment experience
+  - `#/admin@tarif` — TarifPay Super Admin Console (Dashboard, Campaigns, Drivers, Transactions, Users, Settings, Audit Logs)
 
 ## Running Locally
 

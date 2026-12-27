@@ -13,8 +13,10 @@ import {
   verifyLatestOtp,
 } from '../services/otp.service';
 import {
+  ALLOWED_CAR_MODELS,
   createEmptySeatsJson,
   getSeatCountForCarModel,
+  normalizeCarModel,
   normalizePhone,
   serializeDriver,
   serializeRoute,
@@ -37,7 +39,28 @@ const signupSchema = z.object({
   fullName: z.string().trim().min(2, 'Enter your full name.').max(120),
   phone: phoneSchema,
   pin: pinSchema,
-  carModel: z.string().trim().min(1, 'Select your car model.').max(64),
+  carModel: z
+    .string()
+    .trim()
+    .min(1, 'Select your car model.')
+    .max(64)
+    .transform((v, ctx) => {
+      const normalized = normalizeCarModel(v);
+      if (!normalized) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Select a valid car model: ${ALLOWED_CAR_MODELS.join(', ')}.`,
+        });
+        return z.NEVER;
+      }
+      return normalized;
+    }),
+  seatCount: z.coerce
+    .number()
+    .int('Number of seats must be a whole number.')
+    .min(1, 'Number of seats must be at least 1.')
+    .max(60, 'Number of seats cannot exceed 60.')
+    .optional(),
   plateNumber: z
     .string()
     .trim()
@@ -133,7 +156,7 @@ export async function buildDriverBootstrap(driverId: string) {
   let activeTrip = initialTrip;
 
   if (!activeTrip && driver.totalTrips === 0) {
-    const seatCount = getSeatCountForCarModel(driver.carModel);
+    const seatCount = getSeatCountForCarModel(driver.carModel, driver.seatCount);
     activeTrip = await prisma.trip.create({
       data: {
         driverId,
@@ -165,6 +188,10 @@ authRouter.post(
     }
 
     const pinHash = await bcrypt.hash(input.pin, 10);
+    const resolvedSeatCount = getSeatCountForCarModel(
+      input.carModel,
+      input.seatCount,
+    );
 
     if (existing) {
       await prisma.driver.update({
@@ -173,6 +200,7 @@ authRouter.post(
           fullName: input.fullName,
           pinHash,
           carModel: input.carModel,
+          seatCount: resolvedSeatCount,
           plateNumber: input.plateNumber,
           agentCode: input.agentCode,
         },
@@ -186,6 +214,7 @@ authRouter.post(
           phone: input.phone,
           pinHash,
           carModel: input.carModel,
+          seatCount: resolvedSeatCount,
           plateNumber: input.plateNumber,
           agentCode: input.agentCode,
           isVerified: false,
@@ -286,6 +315,21 @@ authRouter.post(
         details: 'Invalid PIN',
       });
       throw new HttpError(401, 'Invalid phone number or PIN.');
+    }
+
+    if (driver.isSuspended) {
+      recordAuditLog({
+        actorType: 'DRIVER',
+        actorId: driver.id,
+        action: 'DRIVER_LOGIN_BLOCKED_SUSPENDED',
+        status: 'FAILURE',
+        req,
+        details: driver.suspendedReason ?? 'Account suspended',
+      });
+      throw new HttpError(
+        403,
+        'Your driver account is suspended. Please contact TarifPay Operations.',
+      );
     }
 
     if (!driver.isVerified) {

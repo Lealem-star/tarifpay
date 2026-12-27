@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/lekfel_widgets.dart';
 import '../dashboard/dashboard_tab.dart';
 import '../dashboard/performance_sheet.dart';
+import '../profile/driver_entries_screen.dart';
 import '../profile/profile_tab.dart';
 import '../routes/routes_tab.dart';
 import '../wallet/wallet_tab.dart';
@@ -81,6 +82,7 @@ class _MainShellState extends State<MainShell> {
             children: [
               DashboardTab(controller: c),
               WalletTab(controller: c),
+              DriverEntriesTab(controller: c),
               RoutesTab(controller: c),
               ProfileTab(controller: c),
             ],
@@ -103,7 +105,6 @@ class _MainShellState extends State<MainShell> {
               ],
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _NavPill(
                   icon: Icons.speed,
@@ -118,16 +119,22 @@ class _MainShellState extends State<MainShell> {
                   onTap: () => c.setTab(1),
                 ),
                 _NavPill(
-                  icon: Icons.map_outlined,
-                  label: t('Route'),
+                  icon: Icons.confirmation_num_outlined,
+                  label: t('Entries'),
                   selected: c.tabIndex == 2,
                   onTap: () => c.setTab(2),
                 ),
                 _NavPill(
-                  icon: Icons.person_outline,
-                  label: t('Profile'),
+                  icon: Icons.map_outlined,
+                  label: t('Route'),
                   selected: c.tabIndex == 3,
                   onTap: () => c.setTab(3),
+                ),
+                _NavPill(
+                  icon: Icons.person_outline,
+                  label: t('Profile'),
+                  selected: c.tabIndex == 4,
+                  onTap: () => c.setTab(4),
                 ),
               ],
             ),
@@ -156,34 +163,37 @@ class _NavPill extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final muted = isDark ? AppColors.mutedDark : AppColors.mutedLight;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(22),
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 72),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.yellow : Colors.transparent,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 22,
-              color: selected ? AppColors.yellowInk : muted,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.yellow : Colors.transparent,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 21,
                 color: selected ? AppColors.yellowInk : muted,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? AppColors.yellowInk : muted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,4 +1,4 @@
-import { ArrowLeft, Lock, Mail } from 'lucide-react';
+import { ArrowLeft, Lock, Phone } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { adminApiRequest, LOGO_SRC, setAdminToken } from '../../lib/api';
 import type { AdminUser } from '../../types';
@@ -9,7 +9,7 @@ interface LoginPageProps {
 }
 
 export function LoginPage({ onLogin, onGoHome }: LoginPageProps) {
-  const [email, setEmail] = useState('admin@tarifpay.com');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +23,7 @@ export function LoginPage({ onLogin, onGoHome }: LoginPageProps) {
         '/admin/login',
         {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ phone, password }),
         },
       );
       setAdminToken(res.token);
@@ -54,13 +54,13 @@ export function LoginPage({ onLogin, onGoHome }: LoginPageProps) {
             className="h-20 w-auto object-contain"
           />
           <span className="mt-3 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold tracking-wide text-amber-900 uppercase">
-            Admin Console
+            Staff Portal
           </span>
           <h1 className="mt-3 text-2xl font-bold text-slate-900">
             Sign in to TarifPay
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Manage drivers, trips, routes, and payouts
+            Sign in with your TarifPay staff phone number and password
           </p>
         </div>
 
@@ -73,16 +73,16 @@ export function LoginPage({ onLogin, onGoHome }: LoginPageProps) {
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-bold tracking-wide text-slate-600 uppercase">
-              Admin Email
+              Phone Number
             </label>
             <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 focus-within:border-[#FDB82B] focus-within:bg-white">
-              <Mail className="h-4.5 w-4.5 text-slate-400" />
+              <Phone className="h-4.5 w-4.5 text-slate-400" />
               <input
-                type="email"
+                type="tel"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@tarifpay.com"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="0911 223 344 or +251 911 223 344"
                 className="w-full bg-transparent text-sm text-slate-900 outline-none"
               />
             </div>

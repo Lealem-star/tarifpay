@@ -162,7 +162,7 @@ void main() {
       expect(find.text('Pay'), findsNothing);
       expect(find.text('0 Birr'), findsOneWidget);
 
-      // Simulate real-time Telebirr SSE fare_paid event
+      // Simulate real-time AddisPay SSE fare_paid event
       final updatedBoot = _mockBootstrap(seat1Paid: true);
       controller.handleRealtimeEvent(
         SseEvent(

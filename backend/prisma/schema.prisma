@@ -26,15 +26,25 @@ enum LanguageCode {
 enum TripStatus {
   ACTIVE
   FINISHED
+  CANCELLED
 }
 
 enum TransactionType {
   FARE
   WITHDRAWAL
+  REFUND
+}
+
+enum RefundRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
 }
 
 enum TransactionStatus {
   PENDING
+  PROCESSING
   COMPLETED
   FAILED
 }
@@ -42,13 +52,75 @@ enum TransactionStatus {
 enum OtpPurpose {
   SIGNUP
   PIN_RESET
+  PASSENGER_LOGIN
+  PAYOUT_ACCOUNT_CHANGE
+}
+
+enum UserType {
+  PASSENGER
+  DRIVER
+  STAFF
 }
 
 enum PaymentOrderStatus {
   PENDING
   PAID
+  PARTIALLY_REFUNDED
+  REFUNDED
   FAILED
   EXPIRED
+}
+
+enum CampaignStatus {
+  DRAFT
+  PENDING_APPROVAL
+  SCHEDULED
+  ACTIVE
+  CLOSED
+  DRAW_COMPLETED
+  COMPLETED
+  CANCELLED
+}
+
+enum CampaignParticipantType {
+  PASSENGER
+  DRIVER
+}
+
+enum CampaignPrizeStatus {
+  CONFIGURED
+  ALLOCATED
+  AWARDED
+  FORFEITED
+}
+
+enum CampaignEntryStatus {
+  PENDING
+  VALID
+  INVALIDATED
+  SELECTED
+  WINNER_CONFIRMED
+  NOT_SELECTED
+}
+
+enum CampaignDrawStatus {
+  FROZEN
+  COMPLETED
+  SUPERSEDED
+}
+
+enum CampaignWinnerVerificationStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+  DISQUALIFIED
+}
+
+enum CampaignAwardStatus {
+  PENDING
+  SCHEDULED
+  HANDED_OVER
+  CANCELLED
 }
 
 model Driver {
@@ -58,9 +130,13 @@ model Driver {
   phone            String          @unique @db.VarChar(15)
   pinHash          String          @db.VarChar(255)
   carModel         String          @db.VarChar(64)
+  seatCount        Int             @default(5)
   plateNumber      String          @db.VarChar(32)
   agentCode        String?         @db.VarChar(32)
   isVerified       Boolean         @default(false)
+  isSuspended      Boolean         @default(false)
+  suspendedReason  String?         @db.VarChar(300)
+  suspendedAt      DateTime?
 
   // Preferences & settings (from Lekfel Driver prototype)
   paymentMode      PaymentViewMode @default(ADVANCED)
@@ -72,16 +148,25 @@ model Driver {
   language         LanguageCode    @default(EN)
 
   // Wallet & lifetime stats
-  balance          Decimal         @default(0.00) @db.Decimal(12, 2)
-  totalIncome      Decimal         @default(0.00) @db.Decimal(12, 2)
-  totalPassengers  Int             @default(0)
-  totalTrips       Int             @default(0)
-  activeRouteId    String?         @db.VarChar(64)
+  balance             Decimal         @default(0.00) @db.Decimal(12, 2)
+  totalIncome         Decimal         @default(0.00) @db.Decimal(12, 2)
+  totalPassengers     Int             @default(0)
+  totalTrips          Int             @default(0)
+  activeRouteId       String?         @db.VarChar(64)
+
+  // Payout account (verified via PIN + OTP)
+  payoutAccountType   String?         @db.VarChar(32)
+  payoutAccountNumber String?         @db.VarChar(64)
+  payoutAccountName   String?         @db.VarChar(120)
+  payoutUpdatedAt     DateTime?
 
   routes           Route[]
   trips            Trip[]
   transactions     Transaction[]
   paymentOrders    PaymentOrder[]
+  refundRequests   RefundRequest[]
+  campaignEntries  CampaignEntry[]
+  campaignWinners  CampaignWinner[]
 
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
@@ -89,16 +174,19 @@ model Driver {
 
 model Passenger {
   id             String         @id @default(cuid())
-  telebirrOpenId String         @unique @db.VarChar(128)
+  externalId     String         @unique @map("telebirrOpenId") @db.VarChar(128)
   fullName       String         @db.VarChar(120)
   phone          String?        @db.VarChar(20)
   coinsBalance   Int            @default(0)
   lifetimeCoins  Int            @default(0)
   totalTrips     Int            @default(0)
   totalSpent     Decimal        @default(0.00) @db.Decimal(12, 2)
-  orders         PaymentOrder[]
-  transactions   Transaction[]
-  createdAt      DateTime       @default(now())
+  orders           PaymentOrder[]
+  transactions     Transaction[]
+  refundRequests   RefundRequest[]
+  campaignEntries  CampaignEntry[]
+  campaignWinners  CampaignWinner[]
+  createdAt        DateTime        @default(now())
   updatedAt      DateTime       @updatedAt
 }
 
@@ -149,7 +237,7 @@ model Trip {
   route        Route?        @relation(fields: [routeId], references: [id], onDelete: SetNull)
   status           TripStatus     @default(ACTIVE)
   seatCount        Int            @default(5)
-  seatsJson        String         @default("[false,false,false,false,false]") @db.VarChar(128)
+  seatsJson        String         @default("[false,false,false,false,false]") @db.VarChar(512)
   totalPaid        Decimal        @default(0.00) @db.Decimal(10, 2)
   ridersCount      Int            @default(0)
   lastNextStopSeat Int?
@@ -158,6 +246,7 @@ model Trip {
   finishedAt       DateTime?
   transactions     Transaction[]
   paymentOrders    PaymentOrder[]
+  campaignEntries  CampaignEntry[]
 
   @@index([driverId, status])
   @@index([routeId])
@@ -175,11 +264,15 @@ model PaymentOrder {
   passenger       Passenger?         @relation(fields: [passengerId], references: [id], onDelete: SetNull)
   seatNumber      Int?
   stopId          String?            @db.VarChar(64)
-  amount          Decimal            @db.Decimal(10, 2)
-  status          PaymentOrderStatus @default(PENDING)
-  telebirrTransId String?            @db.VarChar(128)
-  paidAt          DateTime?
-  createdAt       DateTime           @default(now())
+  amount            Decimal            @db.Decimal(10, 2)
+  refundedAmount    Decimal            @default(0.00) @db.Decimal(10, 2)
+  refundedSeatsJson String?            @db.VarChar(128)
+  status            PaymentOrderStatus @default(PENDING)
+  gatewayTransId    String?            @map("telebirrTransId") @db.VarChar(128)
+  paidAt            DateTime?
+  createdAt         DateTime           @default(now())
+  campaignEntries   CampaignEntry[]
+  refundRequests    RefundRequest[]
 
   @@index([driverId])
   @@index([tripId])
@@ -188,20 +281,32 @@ model PaymentOrder {
 }
 
 model Transaction {
-  id          String            @id @default(cuid())
-  driverId    String
-  driver      Driver            @relation(fields: [driverId], references: [id], onDelete: Cascade)
-  tripId      String?
-  trip        Trip?             @relation(fields: [tripId], references: [id], onDelete: SetNull)
-  passengerId String?
-  passenger   Passenger?        @relation(fields: [passengerId], references: [id], onDelete: SetNull)
-  type        TransactionType
-  status      TransactionStatus @default(COMPLETED)
-  amount      Decimal           @db.Decimal(12, 2)
-  seatNumber  Int?
-  coinsEarned Int               @default(0)
-  reference   String?           @db.VarChar(64)
-  createdAt   DateTime          @default(now())
+  id                          String            @id @default(cuid())
+  driverId                    String
+  driver                      Driver            @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  tripId                      String?
+  trip                        Trip?             @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  passengerId                 String?
+  passenger                   Passenger?        @relation(fields: [passengerId], references: [id], onDelete: SetNull)
+  type                        TransactionType
+  status                      TransactionStatus @default(COMPLETED)
+  amount                      Decimal           @db.Decimal(12, 2)
+  grossAmount                 Decimal?          @db.Decimal(12, 2)
+  commissionAmount            Decimal?          @db.Decimal(12, 2)
+  addispayShareAmount         Decimal?          @db.Decimal(12, 2)
+  tarifpayShareAmount         Decimal?          @db.Decimal(12, 2)
+  commissionPercentApplied    Decimal?          @db.Decimal(5, 2)
+  addispaySharePercentApplied Decimal?          @db.Decimal(5, 2)
+  tarifpaySharePercentApplied Decimal?          @db.Decimal(5, 2)
+  seatNumber                  Int?
+  coinsEarned                 Int               @default(0)
+  reference                   String?           @db.VarChar(64)
+  idempotencyKey              String?           @unique @db.VarChar(128)
+  balanceRestoredAt           DateTime?
+  failureReason               String?           @db.VarChar(300)
+  processedAt                 DateTime?
+  completedAt                 DateTime?
+  createdAt                   DateTime          @default(now())
 
   @@index([driverId, createdAt])
   @@index([tripId])
@@ -221,4 +326,293 @@ model AuditLog {
 
   @@index([actorType, createdAt])
   @@index([action, createdAt])
+}
+
+model Campaign {
+  id                        String                    @id @default(cuid())
+  name                      String                    @db.VarChar(160)
+  code                      String                    @unique @db.VarChar(24)
+  description               String?                   @db.Text
+  startDate                 DateTime
+  endDate                   DateTime
+  status                    CampaignStatus            @default(DRAFT)
+  termsAndConditions        String?                   @db.Text
+  passengerEntryLimit       Int?
+  driverEntryLimit          Int?
+  passengerSeq              Int                       @default(0)
+  driverSeq                 Int                       @default(0)
+  createdBy                 String                    @db.VarChar(120)
+  approvedBy                String?                   @db.VarChar(120)
+  approvedAt                DateTime?
+  approvalReference         String?                   @db.VarChar(120)
+  approvingAuthority        String?                   @db.VarChar(160)
+  approvalNotes             String?                   @db.Text
+  legalAuthorizationConfirmed Boolean                 @default(false)
+  closedAt                  DateTime?
+  completedAt               DateTime?
+  createdAt                 DateTime                  @default(now())
+  updatedAt                 DateTime                  @updatedAt
+
+  prizes           CampaignPrize[]
+  eligibilityRules CampaignEligibilityRule[]
+  entries          CampaignEntry[]
+  draws            CampaignDraw[]
+  winners          CampaignWinner[]
+  auditLogs        CampaignAuditLog[]
+
+  @@index([status, startDate, endDate])
+}
+
+model CampaignPrize {
+  id               String                  @id @default(cuid())
+  campaignId       String
+  campaign         Campaign                @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  participantType  CampaignParticipantType
+  prizeName        String                  @db.VarChar(160)
+  prizeDescription String?                 @db.Text
+  prizeDetails     String?                 @db.Text
+  prizeStatus      CampaignPrizeStatus     @default(CONFIGURED)
+  awardInfo        String?                 @db.Text
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@unique([campaignId, participantType])
+}
+
+model CampaignEligibilityRule {
+  id                            String                  @id @default(cuid())
+  campaignId                    String
+  campaign                      Campaign                @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  participantType               CampaignParticipantType
+  requireVerifiedDriver         Boolean                 @default(true)
+  requireRegisteredVehicle      Boolean                 @default(true)
+  requireAssignedRoute          Boolean                 @default(true)
+  requireDistinctRouteEndpoints Boolean                 @default(true)
+  minTripDurationSeconds        Int                     @default(60)
+  minTripRiders                 Int                     @default(1)
+  minTripTotalPaid              Decimal                 @default(0.01) @db.Decimal(10, 2)
+  requireLocationCheckpoint     Boolean                 @default(false)
+  minAgeNote                    String?                 @db.VarChar(255)
+  maxEntriesPerParticipant      Int?
+  notes                         String?                 @db.Text
+  createdAt                     DateTime                @default(now())
+  updatedAt                     DateTime                @updatedAt
+
+  @@unique([campaignId, participantType])
+}
+
+model CampaignEntry {
+  id                 String                  @id @default(cuid())
+  campaignId         String
+  campaign           Campaign                @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  publicEntryNumber  String                  @db.VarChar(48)
+  sequenceNumber     Int
+  participantType    CampaignParticipantType
+  passengerId        String?
+  passenger          Passenger?              @relation(fields: [passengerId], references: [id], onDelete: SetNull)
+  driverId           String?
+  driver             Driver?                 @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  paymentOrderId     String?
+  paymentOrder       PaymentOrder?           @relation(fields: [paymentOrderId], references: [id], onDelete: SetNull)
+  tripId             String?
+  trip               Trip?                   @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  paymentReference   String?                 @db.VarChar(80)
+  tripReference      String?                 @db.VarChar(80)
+  routeReference     String?                 @db.VarChar(200)
+  vehicleReference   String?                 @db.VarChar(120)
+  seatNumber         Int?
+  seatSequence       Int?
+  seatsInPurchase    Int                     @default(1)
+  status             CampaignEntryStatus     @default(VALID)
+  issuedAt           DateTime                @default(now())
+  invalidationReason String?                 @db.VarChar(300)
+  invalidatedAt      DateTime?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  events        CampaignEntryEvent[]
+  winnerRecords CampaignWinner[]
+
+  @@unique([campaignId, publicEntryNumber])
+  @@unique([campaignId, participantType, sequenceNumber])
+  @@unique([campaignId, paymentOrderId, seatSequence])
+  @@unique([campaignId, tripId])
+  @@index([campaignId, participantType, status])
+  @@index([passengerId, campaignId])
+  @@index([driverId, campaignId])
+  @@index([paymentOrderId])
+  @@index([tripId])
+}
+
+model CampaignEntryEvent {
+  id             String               @id @default(cuid())
+  campaignId     String
+  entryId        String
+  entry          CampaignEntry        @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  eventType      String               @db.VarChar(48)
+  previousStatus CampaignEntryStatus?
+  newStatus      CampaignEntryStatus
+  reason         String?              @db.VarChar(300)
+  actorType      String               @db.VarChar(24)
+  actorId        String?              @db.VarChar(128)
+  metadataJson   String?              @db.Text
+  createdAt      DateTime             @default(now())
+
+  @@index([entryId, createdAt])
+  @@index([campaignId, eventType, createdAt])
+}
+
+model CampaignDraw {
+  id                 String                  @id @default(cuid())
+  campaignId         String
+  campaign           Campaign                @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  participantType    CampaignParticipantType
+  drawStatus         CampaignDrawStatus      @default(FROZEN)
+  eligibleEntryCount Int
+  frozenListHash     String                  @db.VarChar(64)
+  frozenPoolJson     String                  @db.LongText
+  reserveCount       Int                     @default(2)
+  drawMethod         String                  @db.VarChar(80)
+  drawVersion        String                  @db.VarChar(32)
+  frozenAt           DateTime                @default(now())
+  drawnAt            DateTime?
+  operatorEmail      String                  @db.VarChar(120)
+  evidenceReference  String?                 @db.VarChar(160)
+  repeatReason       String?                 @db.VarChar(300)
+  repeatAuthRef      String?                 @db.VarChar(120)
+  previousDrawId     String?                 @db.VarChar(64)
+  isActiveResult     Boolean                 @default(true)
+  createdAt          DateTime                @default(now())
+
+  winners CampaignWinner[]
+
+  @@index([campaignId, participantType, drawStatus])
+}
+
+model CampaignWinner {
+  id                 String                           @id @default(cuid())
+  campaignId         String
+  campaign           Campaign                         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  drawId             String
+  draw               CampaignDraw                     @relation(fields: [drawId], references: [id], onDelete: Restrict)
+  entryId            String
+  entry              CampaignEntry                    @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  participantType    CampaignParticipantType
+  passengerId        String?
+  passenger          Passenger?                       @relation(fields: [passengerId], references: [id], onDelete: SetNull)
+  driverId           String?
+  driver             Driver?                          @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  rank               Int                              @default(1)
+  isReserve          Boolean                          @default(false)
+  verificationStatus CampaignWinnerVerificationStatus @default(PENDING_VERIFICATION)
+  awardStatus        CampaignAwardStatus              @default(PENDING)
+  verificationNotes  String?                          @db.Text
+  verifiedBy         String?                          @db.VarChar(120)
+  verifiedAt         DateTime?
+  handoverDate       DateTime?
+  handoverNotes      String?                          @db.Text
+  createdAt          DateTime                         @default(now())
+  updatedAt          DateTime                         @updatedAt
+
+  @@unique([drawId, entryId])
+  @@index([campaignId, participantType, verificationStatus])
+}
+
+model CampaignAuditLog {
+  id            String    @id @default(cuid())
+  campaignId    String?
+  campaign      Campaign? @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  adminEmail    String    @db.VarChar(120)
+  action        String    @db.VarChar(80)
+  entityType    String    @db.VarChar(48)
+  entityId      String?   @db.VarChar(128)
+  previousValue String?   @db.LongText
+  newValue      String?   @db.LongText
+  reason        String?   @db.VarChar(300)
+  ip            String?   @db.VarChar(64)
+  createdAt     DateTime  @default(now())
+
+  @@index([campaignId, createdAt])
+  @@index([action, createdAt])
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  CEO
+  OPERATIONS
+  FINANCE
+}
+
+model AdminAccount {
+  id                    String             @id @default(cuid())
+  userType              UserType           @default(STAFF)
+  fullName              String             @db.VarChar(120)
+  email                 String?            @unique @db.VarChar(120)
+  phone                 String             @unique @db.VarChar(32)
+  passwordHash          String             @db.VarChar(255)
+  profilePicture        String?            @db.LongText
+  role                  AdminRole          @default(SUPER_ADMIN)
+  isActive              Boolean            @default(true)
+  lastLoginAt           DateTime?
+  commissionConfigs     CommissionConfig[]
+  refundRequestsCreated   RefundRequest[]  @relation("RefundRequestedBy")
+  refundRequestsReviewed  RefundRequest[]  @relation("RefundReviewedBy")
+  refundRequestsCompleted RefundRequest[]  @relation("RefundCompletedBy")
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([role, isActive])
+}
+
+model CommissionConfig {
+  id                       String        @id @default(cuid())
+  isConfigured             Boolean       @default(false)
+  commissionPercent        Decimal       @default(0.00) @db.Decimal(5, 2)
+  addispaySharePercent     Decimal       @default(50.00) @db.Decimal(5, 2)
+  tarifpaySharePercent     Decimal       @default(50.00) @db.Decimal(5, 2)
+  withdrawalsEnabled       Boolean       @default(false)
+  minWithdrawalBirr        Decimal       @default(50.00) @db.Decimal(10, 2)
+  maxWithdrawalBirr        Decimal       @default(25000.00) @db.Decimal(10, 2)
+  dailyWithdrawalLimitBirr Decimal       @default(50000.00) @db.Decimal(10, 2)
+  updatedById              String?       @db.VarChar(64)
+  updatedBy                AdminAccount? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                DateTime      @default(now())
+  updatedAt                DateTime      @updatedAt
+}
+
+model RefundRequest {
+  id                     String              @id @default(cuid())
+  merchOrderId           String              @db.VarChar(64)
+  paymentOrderId         String
+  paymentOrder           PaymentOrder        @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+  transactionId          String?             @db.VarChar(64)
+  driverId               String
+  driver                 Driver              @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  passengerId            String?
+  passenger              Passenger?          @relation(fields: [passengerId], references: [id], onDelete: SetNull)
+  seatNumbersJson        String?             @db.VarChar(128)
+  grossAmount            Decimal             @db.Decimal(12, 2)
+  driverNetReversal      Decimal             @db.Decimal(12, 2)
+  commissionReversal     Decimal             @db.Decimal(12, 2)
+  addispayShareReversal  Decimal             @db.Decimal(12, 2)
+  tarifpayShareReversal  Decimal             @db.Decimal(12, 2)
+  driverBalanceShortfall Decimal             @default(0.00) @db.Decimal(12, 2)
+  reason                 String              @db.VarChar(300)
+  status                 RefundRequestStatus @default(PENDING)
+  requestedById          String              @db.VarChar(64)
+  requestedBy            AdminAccount        @relation("RefundRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  reviewedById           String?             @db.VarChar(64)
+  reviewedBy             AdminAccount?       @relation("RefundReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt             DateTime?
+  reviewNote             String?             @db.VarChar(300)
+  transferReference      String?             @db.VarChar(128)
+  completedById          String?             @db.VarChar(64)
+  completedBy            AdminAccount?       @relation("RefundCompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
+  completedAt            DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  @@index([status, createdAt])
+  @@index([paymentOrderId])
+  @@index([driverId, status])
 }

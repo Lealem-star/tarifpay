@@ -1,14 +1,45 @@
-import { PaymentViewMode, TransactionStatus } from '@prisma/client';
+import {
+  AdminRole,
+  PaymentViewMode,
+  Prisma,
+  RefundRequestStatus,
+  TransactionStatus,
+  TransactionType,
+  UserType,
+} from '@prisma/client';
+import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { z } from 'zod';
+import {
+  getPermissionsForRole,
+  hasPermission,
+  maskPhoneForRole,
+} from '../auth/permissions';
 import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
-import { requireAdmin, signAdminToken } from '../middleware/auth';
+import {
+  requireAdmin,
+  requirePermission,
+  signAdminToken,
+} from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
 import { recordAuditLog } from '../services/auditLog.service';
 import { isAddisPayLiveConfigured } from '../services/addispay.service';
-import { isTelebirrLiveConfigured } from '../services/telebirr.service';
+import {
+  getCommissionConfigRecord,
+  getCommissionConfigView,
+  serializeCommissionConfig,
+  validateCommissionInput,
+} from '../services/commission.service';
+import {
+  approveRefundRequest,
+  completeRefundRequest,
+  createRefundRequest,
+  rejectRefundRequest,
+  serializeRefundRequest,
+} from '../services/refund.service';
+import { transitionWithdrawalStatus } from '../services/withdrawal.service';
 import { buildDriverBootstrap } from './auth.routes';
 import {
   checkBalance,
@@ -17,6 +48,8 @@ import {
   sendSingleSms,
 } from '../services/geezsms.service';
 import {
+  normalizeCarModel,
+  normalizePhone,
   parseSeatsJson,
   serializeDriver,
   serializeRoute,
@@ -24,16 +57,45 @@ import {
   serializeTrip,
 } from '../utils/driverSerializer';
 
+function toCanonicalPhone(raw: string): string {
+  const digits = normalizePhone(raw);
+  if (/^[97]\d{8}$/.test(digits)) {
+    return `+251${digits}`;
+  }
+  const allDigits = raw.replace(/\D/g, '');
+  return allDigits ? `+${allDigits}` : raw.trim();
+}
+
+function buildPhoneCandidates(raw: string): string[] {
+  const trimmed = raw.trim();
+  const digits = normalizePhone(trimmed);
+  const candidates = new Set<string>([trimmed]);
+  if (digits) {
+    candidates.add(digits);
+    candidates.add(`0${digits}`);
+    candidates.add(`251${digits}`);
+    candidates.add(`+251${digits}`);
+  }
+  return Array.from(candidates).filter(Boolean);
+}
+
 export const adminRouter = Router();
 
 const adminLoginSchema = z.object({
-  email: z.string().trim().email('Enter a valid admin email.'),
+  phone: z.string().trim().min(9, 'Enter a valid phone number.').max(32),
   password: z.string().min(1, 'Enter your password.'),
 });
 
 const updateDriverAdminSchema = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
-  carModel: z.string().trim().min(1).max(64).optional(),
+  carModel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .transform((v) => normalizeCarModel(v) ?? v)
+    .optional(),
+  seatCount: z.coerce.number().int().min(1).max(60).optional(),
   plateNumber: z
     .string()
     .trim()
@@ -48,59 +110,576 @@ const updateDriverAdminSchema = z.object({
 
 const updateTxStatusSchema = z.object({
   status: z.nativeEnum(TransactionStatus),
+  reference: z.string().trim().max(64).optional(),
+  reason: z.string().trim().max(300).optional(),
 });
+
+const updateAdminProfileSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name is required.').max(120),
+  phone: z
+    .string()
+    .trim()
+    .min(9, 'Enter a valid phone number.')
+    .max(32)
+    .transform(toCanonicalPhone),
+  email: z
+    .string()
+    .trim()
+    .max(120)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.toLowerCase() : null))
+    .refine(
+      (v) => v === null || v === undefined || z.string().email().safeParse(v).success,
+      'Enter a valid email address.',
+    ),
+  profilePicture: z
+    .string()
+    .trim()
+    .max(60000, 'Profile picture payload is too large.')
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine(
+      (v) =>
+        v === null ||
+        v === undefined ||
+        /^https?:\/\//i.test(v) ||
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(v),
+      'Profile picture must be an image upload or http/https image URL.',
+    ),
+});
+
+const updateAdminPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Enter your current password.'),
+    newPassword: z
+      .string()
+      .min(8, 'New password must be at least 8 characters.')
+      .max(128),
+    confirmPassword: z.string().min(1, 'Confirm your new password.'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'New password and confirmation do not match.',
+    path: ['confirmPassword'],
+  });
+
+async function resolveCurrentAdminAccount(req: {
+  adminId?: string;
+  adminPhone?: string;
+  adminEmail?: string;
+}) {
+  if (req.adminId) {
+    const byId = await prisma.adminAccount.findUnique({
+      where: { id: req.adminId },
+    });
+    if (byId) return byId;
+  }
+  if (req.adminPhone) {
+    const byPhone = await prisma.adminAccount.findFirst({
+      where: { phone: { in: buildPhoneCandidates(req.adminPhone) } },
+    });
+    if (byPhone) return byPhone;
+  }
+  if (req.adminEmail) {
+    const byEmail = await prisma.adminAccount.findFirst({
+      where: {
+        OR: [
+          { email: req.adminEmail.toLowerCase() },
+          { phone: { in: buildPhoneCandidates(req.adminEmail) } },
+        ],
+      },
+    });
+    if (byEmail) return byEmail;
+  }
+  return null;
+}
+
+const createStaffSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name is required.').max(120),
+  phone: z
+    .string()
+    .trim()
+    .min(9, 'Enter a valid phone number.')
+    .max(32)
+    .transform(toCanonicalPhone),
+  email: z
+    .string()
+    .trim()
+    .max(120)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.toLowerCase() : null))
+    .refine(
+      (v) => v === null || v === undefined || z.string().email().safeParse(v).success,
+      'Enter a valid email address.',
+    ),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters.')
+    .max(128),
+  role: z.nativeEnum(AdminRole),
+  profilePicture: z
+    .string()
+    .trim()
+    .max(60000)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine(
+      (v) =>
+        v === null ||
+        v === undefined ||
+        /^https?:\/\//i.test(v) ||
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(v),
+      'Profile picture must be an image upload or http/https image URL.',
+    ),
+});
+
+const updateStaffSchema = z.object({
+  fullName: z.string().trim().min(2).max(120).optional(),
+  phone: z
+    .string()
+    .trim()
+    .min(9)
+    .max(32)
+    .transform(toCanonicalPhone)
+    .optional(),
+  email: z
+    .string()
+    .trim()
+    .max(120)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.toLowerCase() : null))
+    .refine(
+      (v) => v === null || v === undefined || z.string().email().safeParse(v).success,
+      'Enter a valid email address.',
+    ),
+  role: z.nativeEnum(AdminRole).optional(),
+  isActive: z.boolean().optional(),
+  newPassword: z.string().min(8).max(128).optional(),
+});
+
+const driverDeactivateSchema = z.object({
+  isSuspended: z.boolean(),
+  reason: z.string().trim().max(300).optional().nullable(),
+});
+
+function serializeAdminAccount(account: {
+  id: string;
+  userType?: UserType;
+  fullName: string;
+  email: string | null;
+  phone: string;
+  profilePicture: string | null;
+  role: AdminRole;
+  isActive: boolean;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: account.id,
+    userType: account.userType ?? UserType.STAFF,
+    fullName: account.fullName,
+    email: account.email,
+    phone: account.phone,
+    profilePicture: account.profilePicture,
+    role: 'admin' as const,
+    adminRole: account.role,
+    staffRole: account.role,
+    permissions: getPermissionsForRole(account.role),
+    isActive: account.isActive,
+    lastLoginAt: account.lastLoginAt?.toISOString() ?? null,
+    createdAt: account.createdAt.toISOString(),
+    updatedAt: account.updatedAt.toISOString(),
+    addispayMode: env.ADDISPAY_MODE,
+    nodeEnv: env.NODE_ENV,
+  };
+}
 
 adminRouter.post(
   '/login',
   authRateLimiter,
   asyncHandler(async (req, res) => {
     const input = adminLoginSchema.parse(req.body);
-    if (
-      input.email.toLowerCase() !== env.ADMIN_EMAIL.toLowerCase() ||
-      input.password !== env.ADMIN_PASSWORD
-    ) {
+    const phoneCandidates = buildPhoneCandidates(input.phone);
+
+    const account = await prisma.adminAccount.findFirst({
+      where: { phone: { in: phoneCandidates } },
+    });
+
+    if (!account) {
+      const totalAccounts = await prisma.adminAccount.count();
+      if (totalAccounts === 0) {
+        throw new HttpError(
+          401,
+          'No Super Admin account found. Provision one via backend script: npm run admin:create-super',
+        );
+      }
+    }
+
+    const passwordValid =
+      account && account.isActive
+        ? await bcrypt.compare(input.password, account.passwordHash)
+        : false;
+
+    if (!account || !passwordValid) {
       recordAuditLog({
         actorType: 'ADMIN',
-        actorId: input.email,
+        actorId: toCanonicalPhone(input.phone),
         action: 'ADMIN_LOGIN_FAILED',
         status: 'FAILURE',
         req,
       });
-      throw new HttpError(401, 'Invalid admin email or password.');
+      throw new HttpError(401, 'Invalid phone number or password.');
     }
 
-    const token = signAdminToken(env.ADMIN_EMAIL);
+    const updated = await prisma.adminAccount.update({
+      where: { id: account.id },
+      data: { lastLoginAt: new Date() },
+    });
+
+    const token = signAdminToken(
+      updated.email ?? updated.phone,
+      updated.role,
+      updated.id,
+      updated.phone,
+    );
     recordAuditLog({
       actorType: 'ADMIN',
-      actorId: env.ADMIN_EMAIL,
+      actorId: updated.phone,
       action: 'ADMIN_LOGIN_SUCCESS',
       status: 'SUCCESS',
       req,
     });
     res.json({
       token,
-      admin: {
-        email: env.ADMIN_EMAIL,
-        role: 'admin',
-      },
+      admin: serializeAdminAccount(updated),
     });
   }),
 );
 
 adminRouter.use(requireAdmin);
 
-adminRouter.get('/me', (req, res) => {
-  res.json({
-    admin: {
-      email: req.adminEmail,
-      role: 'admin',
-    },
-  });
-});
+adminRouter.get(
+  '/me',
+  asyncHandler(async (req, res) => {
+    const account = await resolveCurrentAdminAccount(req);
+    if (!account) {
+      throw new HttpError(404, 'Super Admin account not found.');
+    }
+    res.json({
+      admin: serializeAdminAccount(account),
+    });
+  }),
+);
+
+adminRouter.patch(
+  '/me/profile',
+  asyncHandler(async (req, res) => {
+    const input = updateAdminProfileSchema.parse(req.body);
+    const current = await resolveCurrentAdminAccount(req);
+    if (!current) {
+      throw new HttpError(404, 'Super Admin account not found.');
+    }
+
+    if (input.phone !== current.phone) {
+      const phoneCollision = await prisma.adminAccount.findFirst({
+        where: { phone: { in: buildPhoneCandidates(input.phone) } },
+      });
+      if (phoneCollision && phoneCollision.id !== current.id) {
+        throw new HttpError(409, 'Another account already uses this phone number.');
+      }
+    }
+
+    if (input.email && input.email !== current.email?.toLowerCase()) {
+      const collision = await prisma.adminAccount.findUnique({
+        where: { email: input.email },
+      });
+      if (collision && collision.id !== current.id) {
+        throw new HttpError(409, 'Another account already uses this email.');
+      }
+    }
+
+    const updated = await prisma.adminAccount.update({
+      where: { id: current.id },
+      data: {
+        fullName: input.fullName,
+        phone: input.phone,
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.profilePicture !== undefined
+          ? { profilePicture: input.profilePicture }
+          : {}),
+      },
+    });
+
+    const token = signAdminToken(
+      updated.email ?? updated.phone,
+      updated.role,
+      updated.id,
+      updated.phone,
+    );
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: updated.phone,
+      action: 'SUPER_ADMIN_PROFILE_UPDATED',
+      status: 'SUCCESS',
+      details: `Updated profile for ${updated.fullName}`,
+      req,
+    });
+
+    res.json({
+      token,
+      admin: serializeAdminAccount(updated),
+    });
+  }),
+);
+
+adminRouter.patch(
+  '/me/password',
+  asyncHandler(async (req, res) => {
+    const input = updateAdminPasswordSchema.parse(req.body);
+    const current = await resolveCurrentAdminAccount(req);
+    if (!current) {
+      throw new HttpError(404, 'Super Admin account not found.');
+    }
+
+    const matches = await bcrypt.compare(
+      input.currentPassword,
+      current.passwordHash,
+    );
+    if (!matches) {
+      recordAuditLog({
+        actorType: 'ADMIN',
+        actorId: current.phone,
+        action: 'SUPER_ADMIN_PASSWORD_CHANGE_FAILED',
+        status: 'FAILURE',
+        details: 'Incorrect current password provided',
+        req,
+      });
+      throw new HttpError(400, 'Current password is incorrect.');
+    }
+
+    const nextHash = await bcrypt.hash(input.newPassword, 12);
+    await prisma.adminAccount.update({
+      where: { id: current.id },
+      data: { passwordHash: nextHash },
+    });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: current.phone,
+      action: 'SUPER_ADMIN_PASSWORD_UPDATED',
+      status: 'SUCCESS',
+      details: 'Super Admin password changed',
+      req,
+    });
+
+    res.json({
+      ok: true,
+      message: 'Super Admin password updated successfully.',
+    });
+  }),
+);
+
+adminRouter.get(
+  '/staff',
+  requirePermission('STAFF_MANAGE'),
+  asyncHandler(async (_req, res) => {
+    const staff = await prisma.adminAccount.findMany({
+      orderBy: [{ role: 'asc' }, { createdAt: 'desc' }],
+    });
+    res.json({
+      staff: staff.map((s) => serializeAdminAccount(s)),
+    });
+  }),
+);
+
+adminRouter.post(
+  '/staff',
+  requirePermission('STAFF_MANAGE'),
+  asyncHandler(async (req, res) => {
+    const input = createStaffSchema.parse(req.body);
+    const phoneCollision = await prisma.adminAccount.findFirst({
+      where: { phone: { in: buildPhoneCandidates(input.phone) } },
+    });
+    if (phoneCollision) {
+      throw new HttpError(409, 'A staff account already uses this phone number.');
+    }
+    if (input.email) {
+      const emailCollision = await prisma.adminAccount.findUnique({
+        where: { email: input.email },
+      });
+      if (emailCollision) {
+        throw new HttpError(409, 'A staff account already uses this email.');
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(input.password, 12);
+    const created = await prisma.adminAccount.create({
+      data: {
+        userType: UserType.STAFF,
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email ?? null,
+        passwordHash,
+        profilePicture: input.profilePicture ?? null,
+        role: input.role,
+        isActive: true,
+      },
+    });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminPhone ?? req.adminEmail,
+      action: 'STAFF_ACCOUNT_CREATED',
+      status: 'SUCCESS',
+      details: `Created ${created.role} account for ${created.fullName} (${created.phone})`,
+      req,
+    });
+
+    res.status(201).json({ staff: serializeAdminAccount(created) });
+  }),
+);
+
+adminRouter.patch(
+  '/staff/:id',
+  requirePermission('STAFF_MANAGE'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    const input = updateStaffSchema.parse(req.body);
+    const target = await prisma.adminAccount.findUnique({ where: { id } });
+    if (!target) {
+      throw new HttpError(404, 'Staff account not found.');
+    }
+
+    if (id === req.adminId && input.isActive === false) {
+      throw new HttpError(400, 'You cannot deactivate your own account.');
+    }
+    if (id === req.adminId && input.role && input.role !== AdminRole.SUPER_ADMIN) {
+      throw new HttpError(400, 'You cannot remove your own SUPER_ADMIN role.');
+    }
+
+    if (
+      target.role === AdminRole.SUPER_ADMIN &&
+      ((input.role && input.role !== AdminRole.SUPER_ADMIN) || input.isActive === false)
+    ) {
+      const otherSuperAdmins = await prisma.adminAccount.count({
+        where: {
+          role: AdminRole.SUPER_ADMIN,
+          isActive: true,
+          id: { not: target.id },
+        },
+      });
+      if (otherSuperAdmins === 0) {
+        throw new HttpError(
+          400,
+          'At least one active SUPER_ADMIN account must remain.',
+        );
+      }
+    }
+
+    if (input.phone && input.phone !== target.phone) {
+      const phoneCollision = await prisma.adminAccount.findFirst({
+        where: { phone: { in: buildPhoneCandidates(input.phone) }, id: { not: target.id } },
+      });
+      if (phoneCollision) {
+        throw new HttpError(409, 'Another staff account uses this phone number.');
+      }
+    }
+
+    if (input.email && input.email !== target.email?.toLowerCase()) {
+      const emailCollision = await prisma.adminAccount.findUnique({
+        where: { email: input.email },
+      });
+      if (emailCollision && emailCollision.id !== target.id) {
+        throw new HttpError(409, 'Another staff account uses this email.');
+      }
+    }
+
+    const passwordHash = input.newPassword
+      ? await bcrypt.hash(input.newPassword, 12)
+      : undefined;
+
+    const updated = await prisma.adminAccount.update({
+      where: { id: target.id },
+      data: {
+        ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone } : {}),
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.role !== undefined ? { role: input.role } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(passwordHash ? { passwordHash } : {}),
+      },
+    });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminPhone ?? req.adminEmail,
+      action: 'STAFF_ACCOUNT_UPDATED',
+      status: 'SUCCESS',
+      details: `Updated staff ${updated.fullName} (${updated.role}, active=${updated.isActive})`,
+      req,
+    });
+
+    res.json({ staff: serializeAdminAccount(updated) });
+  }),
+);
+
+adminRouter.get(
+  '/passengers',
+  requirePermission('PASSENGERS_VIEW'),
+  asyncHandler(async (req, res) => {
+    const search = String(req.query.search ?? '').trim();
+    const where: Record<string, unknown> = {};
+    if (search.length > 0) {
+      where.OR = [
+        { fullName: { contains: search } },
+        { phone: { contains: search } },
+      ];
+    }
+
+    const [totalCount, passengers] = await Promise.all([
+      prisma.passenger.count({ where }),
+      prisma.passenger.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: 150,
+        select: {
+          id: true,
+          fullName: true,
+          phone: true,
+          totalTrips: true,
+          totalSpent: true,
+          coinsBalance: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    res.json({
+      totalCount,
+      passengers: passengers.map((p) => ({
+        ...p,
+        phone: maskPhoneForRole(p.phone, req.adminRole),
+        totalSpent: Number(p.totalSpent),
+        createdAt: p.createdAt.toISOString(),
+      })),
+    });
+  }),
+);
 
 adminRouter.get(
   '/overview',
-  asyncHandler(async (_req, res) => {
+  requirePermission('DASHBOARD_VIEW'),
+  asyncHandler(async (req, res) => {
+    const canViewFinance = hasPermission(
+      req.adminRole,
+      'FINANCIAL_SUMMARY_VIEW',
+    );
+    const canViewAudit = hasPermission(req.adminRole, 'AUDIT_LOGS_VIEW');
     const addisOffsetMs = 3 * 60 * 60 * 1000;
     const now = new Date();
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -108,34 +687,105 @@ adminRouter.get(
     const [
       totalDrivers,
       verifiedDrivers,
+      suspendedDrivers,
       activeTrips,
       totalTrips,
       totalRoutes,
+      totalPassengers,
       totalTransactions,
+      pendingWithdrawals,
+      pendingWithdrawalAgg,
+      pendingRefundCount,
+      approvedRefundCount,
+      completedRefundCount,
+      pendingCampaignApprovals,
+      activeCampaignCount,
+      draftCampaignCount,
+      closedCampaignCount,
+      totalValidCampaignEntries,
+      activeStaffCount,
+      totalStaffCount,
       fareAgg,
+      legacyGrossAgg,
       withdrawalAgg,
       balanceAgg,
       recentTx,
       weekFares,
+      commissionConfig,
+      campaignsList,
+      recentRefunds,
+      recentAuditLogs,
     ] = await Promise.all([
       prisma.driver.count(),
       prisma.driver.count({ where: { isVerified: true } }),
+      prisma.driver.count({ where: { isSuspended: true } }),
       prisma.trip.count({ where: { status: 'ACTIVE' } }),
       prisma.trip.count(),
       prisma.route.count(),
-      prisma.transaction.count(),
-      prisma.transaction.aggregate({
-        where: { type: 'FARE', status: 'COMPLETED' },
-        _sum: { amount: true },
+      prisma.passenger.count(),
+      prisma.transaction.count({
+        where: canViewFinance ? undefined : { type: 'FARE' },
       }),
-      prisma.transaction.aggregate({
-        where: { type: 'WITHDRAWAL', status: 'COMPLETED' },
-        _sum: { amount: true },
+      canViewFinance
+        ? prisma.transaction.count({
+            where: {
+              type: 'WITHDRAWAL',
+              status: { in: ['PENDING', 'PROCESSING'] },
+            },
+          })
+        : Promise.resolve(0),
+      canViewFinance
+        ? prisma.transaction.aggregate({
+            where: {
+              type: 'WITHDRAWAL',
+              status: { in: ['PENDING', 'PROCESSING'] },
+            },
+            _sum: { amount: true },
+          })
+        : Promise.resolve(null),
+      prisma.refundRequest.count({ where: { status: 'PENDING' } }),
+      prisma.refundRequest.count({ where: { status: 'APPROVED' } }),
+      prisma.refundRequest.count({ where: { status: 'COMPLETED' } }),
+      prisma.campaign.count({ where: { status: 'PENDING_APPROVAL' } }),
+      prisma.campaign.count({ where: { status: 'ACTIVE' } }),
+      prisma.campaign.count({ where: { status: 'DRAFT' } }),
+      prisma.campaign.count({
+        where: { status: { in: ['CLOSED', 'DRAW_COMPLETED', 'COMPLETED'] } },
       }),
-      prisma.driver.aggregate({
-        _sum: { balance: true },
-      }),
+      prisma.campaignEntry.count({ where: { status: 'VALID' } }),
+      prisma.adminAccount.count({ where: { isActive: true } }),
+      prisma.adminAccount.count(),
+      canViewFinance
+        ? prisma.transaction.aggregate({
+            where: { type: 'FARE', status: 'COMPLETED' },
+            _sum: {
+              amount: true,
+              grossAmount: true,
+              commissionAmount: true,
+              addispayShareAmount: true,
+              tarifpayShareAmount: true,
+            },
+          })
+        : Promise.resolve(null),
+      canViewFinance
+        ? prisma.transaction.aggregate({
+            where: { type: 'FARE', status: 'COMPLETED', grossAmount: null },
+            _sum: { amount: true },
+          })
+        : Promise.resolve(null),
+      canViewFinance
+        ? prisma.transaction.aggregate({
+            where: { type: 'WITHDRAWAL', status: 'COMPLETED' },
+            _sum: { amount: true },
+          })
+        : Promise.resolve(null),
+      canViewFinance
+        ? prisma.driver.aggregate({
+            _sum: { balance: true },
+          })
+        : Promise.resolve(null),
       prisma.transaction.findMany({
+        where: canViewFinance ? undefined : { type: 'FARE' },
         orderBy: { createdAt: 'desc' },
         take: 10,
         include: {
@@ -156,8 +806,42 @@ adminRouter.get(
           status: 'COMPLETED',
           createdAt: { gte: sevenDaysAgo },
         },
-        select: { amount: true, createdAt: true },
+        select: { amount: true, grossAmount: true, createdAt: true },
       }),
+      getCommissionConfigRecord(),
+      prisma.campaign.findMany({
+        where: {
+          status: { in: ['ACTIVE', 'PENDING_APPROVAL', 'SCHEDULED'] },
+        },
+        orderBy: [{ status: 'asc' }, { endDate: 'asc' }],
+        take: 6,
+        include: {
+          prizes: {
+            select: { participantType: true, prizeName: true },
+          },
+          _count: {
+            select: { entries: true },
+          },
+        },
+      }),
+      prisma.refundRequest.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+        include: {
+          driver: {
+            select: { fullName: true, driverCode: true, plateNumber: true },
+          },
+          requestedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+        },
+      }),
+      canViewAudit
+        ? prisma.auditLog.findMany({
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: 6,
+          })
+        : Promise.resolve([]),
     ]);
 
     const dayBuckets = new Map<string, { date: string; amount: number; count: number }>();
@@ -171,41 +855,183 @@ adminRouter.get(
       const key = d.toISOString().slice(0, 10);
       const bucket = dayBuckets.get(key);
       if (bucket) {
-        bucket.amount += Number(tx.amount);
+        if (canViewFinance) {
+          bucket.amount += Number(tx.grossAmount ?? tx.amount);
+        }
         bucket.count += 1;
       }
     }
+
+    const grossVolume = canViewFinance
+      ? Number(
+          (
+            Number(fareAgg?._sum.grossAmount ?? 0) +
+            Number(legacyGrossAgg?._sum.amount ?? 0)
+          ).toFixed(2),
+        )
+      : undefined;
+    const driverNetVolume = canViewFinance
+      ? Number(fareAgg?._sum.amount ?? 0)
+      : undefined;
+    const totalCommission = canViewFinance
+      ? Number(fareAgg?._sum.commissionAmount ?? 0)
+      : undefined;
+    const addispayShareTotal = canViewFinance
+      ? Number(fareAgg?._sum.addispayShareAmount ?? 0)
+      : undefined;
+    const tarifpayShareTotal = canViewFinance
+      ? Number(fareAgg?._sum.tarifpayShareAmount ?? 0)
+      : undefined;
+    const pendingRefundRequests = pendingRefundCount + approvedRefundCount;
 
     res.json({
       stats: {
         totalDrivers,
         verifiedDrivers,
+        pendingDrivers: Math.max(0, totalDrivers - verifiedDrivers),
+        suspendedDrivers,
         activeTrips,
         totalTrips,
         totalRoutes,
+        totalPassengers,
         totalTransactions,
-        grossVolume: Number(fareAgg._sum.amount ?? 0),
-        totalWithdrawn: Number(withdrawalAgg._sum.amount ?? 0),
-        totalDriverBalances: Number(balanceAgg._sum.balance ?? 0),
+        pendingWithdrawals,
+        pendingRefundRequests,
+        pendingCampaignApprovals,
+        activeStaffCount,
+        ...(canViewFinance
+          ? {
+              grossVolume,
+              driverNetVolume,
+              totalCommission,
+              addispayShareTotal,
+              tarifpayShareTotal,
+              commissionConfigured: Boolean(commissionConfig?.isConfigured),
+              totalWithdrawn: Number(withdrawalAgg?._sum.amount ?? 0),
+              pendingWithdrawalAmount: Number(
+                pendingWithdrawalAgg?._sum.amount ?? 0,
+              ),
+              totalDriverBalances: Number(balanceAgg?._sum.balance ?? 0),
+            }
+          : {}),
+      },
+      reports: {
+        fleet: {
+          totalDrivers,
+          verifiedDrivers,
+          pendingDrivers: Math.max(0, totalDrivers - verifiedDrivers),
+          suspendedDrivers,
+          activeTrips,
+          totalTrips,
+          totalRoutes,
+          totalPassengers,
+        },
+        campaigns: {
+          activeCount: activeCampaignCount,
+          draftCount: draftCampaignCount,
+          pendingApprovalCount: pendingCampaignApprovals,
+          closedCount: closedCampaignCount,
+          totalValidEntries: totalValidCampaignEntries,
+          items: campaignsList.map((c) => ({
+            id: c.id,
+            name: c.name,
+            code: c.code,
+            status: c.status,
+            startDate: c.startDate.toISOString(),
+            endDate: c.endDate.toISOString(),
+            entriesCount: c._count.entries,
+            passengerPrize:
+              c.prizes.find((p) => p.participantType === 'PASSENGER')
+                ?.prizeName ?? null,
+            driverPrize:
+              c.prizes.find((p) => p.participantType === 'DRIVER')?.prizeName ??
+              null,
+          })),
+        },
+        refunds: {
+          pendingCount: pendingRefundCount,
+          approvedCount: approvedRefundCount,
+          completedCount: completedRefundCount,
+          recentItems: recentRefunds.map((r) => ({
+            id: r.id,
+            merchOrderId: r.merchOrderId,
+            grossAmount: Number(r.grossAmount),
+            ...(canViewFinance
+              ? {
+                  driverNetReversal: Number(r.driverNetReversal),
+                  commissionReversal: Number(r.commissionReversal),
+                  driverBalanceShortfall: Number(r.driverBalanceShortfall),
+                }
+              : {}),
+            reason: r.reason,
+            status: r.status,
+            requestedById: r.requestedById,
+            requestedByName: r.requestedBy.fullName,
+            driverName: r.driver.fullName,
+            driverCode: r.driver.driverCode,
+            createdAt: r.createdAt.toISOString(),
+          })),
+        },
+        ...(canViewAudit
+          ? {
+              governance: {
+                activeStaffCount,
+                totalStaffCount,
+                recentAuditLogs: recentAuditLogs.map((log) => ({
+                  id: log.id,
+                  actorType: log.actorType,
+                  actorId: log.actorId,
+                  action: log.action,
+                  status: log.status,
+                  details: log.details,
+                  createdAt: log.createdAt.toISOString(),
+                })),
+              },
+            }
+          : {}),
       },
       dailyRevenue: Array.from(dayBuckets.values()),
-      recentTransactions: recentTx.map((tx) => ({
-        ...serializeTransaction(tx),
-        driver: tx.driver,
-      })),
+      recentTransactions: recentTx.map((tx) => {
+        const serialized = serializeTransaction(tx);
+        return {
+          ...serialized,
+          ...(!canViewFinance
+            ? {
+                amount: serialized.grossAmount ?? serialized.amount,
+                commissionAmount: undefined,
+                addispayShareAmount: undefined,
+                tarifpayShareAmount: undefined,
+                commissionPercentApplied: undefined,
+                addispaySharePercentApplied: undefined,
+                tarifpaySharePercentApplied: undefined,
+              }
+            : {}),
+          driver: tx.driver
+            ? {
+                ...tx.driver,
+                phone: maskPhoneForRole(tx.driver.phone, req.adminRole) ?? '',
+              }
+            : null,
+        };
+      }),
     });
   }),
 );
 
 adminRouter.get(
   '/drivers',
+  requirePermission('DRIVERS_VIEW'),
   asyncHandler(async (req, res) => {
     const search = String(req.query.search ?? '').trim();
     const verified = String(req.query.verified ?? 'all');
+    const vehicle = String(req.query.vehicle ?? 'all').trim();
 
     const where: Record<string, unknown> = {};
     if (verified === 'true') where.isVerified = true;
     if (verified === 'false') where.isVerified = false;
+    if (vehicle && vehicle !== 'all') {
+      where.carModel = vehicle;
+    }
     if (search.length > 0) {
       where.OR = [
         { fullName: { contains: search } },
@@ -216,19 +1042,65 @@ adminRouter.get(
       ];
     }
 
-    const drivers = await prisma.driver.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        _count: {
-          select: { routes: true, trips: true, transactions: true },
+    const addisOffsetMs = 3 * 60 * 60 * 1000;
+    const addisNow = new Date(Date.now() + addisOffsetMs);
+    const todayStart = new Date(
+      Date.UTC(
+        addisNow.getUTCFullYear(),
+        addisNow.getUTCMonth(),
+        addisNow.getUTCDate(),
+      ) - addisOffsetMs,
+    );
+    const monthStart = new Date(
+      Date.UTC(addisNow.getUTCFullYear(), addisNow.getUTCMonth(), 1) -
+        addisOffsetMs,
+    );
+
+    const [
+      drivers,
+      totalDriversCount,
+      verifiedDriversCount,
+      activeTripsToday,
+      monthlyFareAgg,
+    ] = await Promise.all([
+      prisma.driver.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          _count: {
+            select: { routes: true, trips: true, transactions: true },
+          },
         },
-      },
-    });
+      }),
+      prisma.driver.count(),
+      prisma.driver.count({ where: { isVerified: true } }),
+      prisma.trip.findMany({
+        where: {
+          OR: [{ status: 'ACTIVE' }, { startedAt: { gte: todayStart } }],
+        },
+        select: { driverId: true },
+        distinct: ['driverId'],
+      }),
+      prisma.transaction.aggregate({
+        where: {
+          type: 'FARE',
+          status: 'COMPLETED',
+          createdAt: { gte: monthStart },
+        },
+        _sum: { amount: true },
+      }),
+    ]);
 
     res.json({
+      summary: {
+        totalDrivers: totalDriversCount,
+        verifiedDrivers: verifiedDriversCount,
+        activeToday: activeTripsToday.length,
+        monthlyEarnings: Number(monthlyFareAgg._sum.amount ?? 0),
+      },
       drivers: drivers.map((d) => ({
         ...serializeDriver(d),
+        phone: maskPhoneForRole(d.phone, req.adminRole) ?? '',
         counts: d._count,
       })),
     });
@@ -237,14 +1109,65 @@ adminRouter.get(
 
 adminRouter.get(
   '/drivers/:id',
+  requirePermission('DRIVERS_VIEW'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
+    const rangeParam = String(req.query.range ?? 'daily').toLowerCase();
+    const range =
+      rangeParam === 'weekly' ||
+      rangeParam === 'monthly' ||
+      rangeParam === 'custom'
+        ? rangeParam
+        : 'daily';
+
+    const addisOffsetMs = 3 * 60 * 60 * 1000;
+    const now = new Date();
+    const addisNow = new Date(now.getTime() + addisOffsetMs);
+    const todayMidnightUtc = Date.UTC(
+      addisNow.getUTCFullYear(),
+      addisNow.getUTCMonth(),
+      addisNow.getUTCDate(),
+    );
+
+    let windowStart: Date;
+    let windowEnd: Date = new Date(todayMidnightUtc + 24 * 60 * 60 * 1000 - addisOffsetMs);
+
+    if (range === 'custom') {
+      const fromStr = String(req.query.from ?? '').trim();
+      const toStr = String(req.query.to ?? '').trim();
+      const parsedFrom = fromStr ? new Date(`${fromStr}T00:00:00+03:00`) : null;
+      const parsedTo = toStr ? new Date(`${toStr}T23:59:59.999+03:00`) : null;
+      windowStart =
+        parsedFrom && !Number.isNaN(parsedFrom.getTime())
+          ? parsedFrom
+          : new Date(todayMidnightUtc - 13 * 24 * 60 * 60 * 1000 - addisOffsetMs);
+      windowEnd =
+        parsedTo && !Number.isNaN(parsedTo.getTime())
+          ? parsedTo
+          : new Date(todayMidnightUtc + 24 * 60 * 60 * 1000 - addisOffsetMs);
+      if (windowEnd < windowStart) {
+        windowEnd = new Date(windowStart.getTime() + 24 * 60 * 60 * 1000);
+      }
+    } else if (range === 'weekly') {
+      // Last 8 weeks
+      windowStart = new Date(todayMidnightUtc - 55 * 24 * 60 * 60 * 1000 - addisOffsetMs);
+    } else if (range === 'monthly') {
+      // Last 6 months starting 1st of month
+      const startMonthUtc = Date.UTC(
+        addisNow.getUTCFullYear(),
+        addisNow.getUTCMonth() - 5,
+        1,
+      );
+      windowStart = new Date(startMonthUtc - addisOffsetMs);
+    } else {
+      // Daily: last 7 days
+      windowStart = new Date(todayMidnightUtc - 6 * 24 * 60 * 60 * 1000 - addisOffsetMs);
+    }
+
     const driver = await prisma.driver.findUnique({
       where: { id },
       include: {
         routes: { include: { stops: true }, orderBy: { createdAt: 'asc' } },
-        trips: { orderBy: { startedAt: 'desc' }, take: 20 },
-        transactions: { orderBy: { createdAt: 'desc' }, take: 30 },
       },
     });
 
@@ -252,17 +1175,205 @@ adminRouter.get(
       throw new HttpError(404, 'Driver not found');
     }
 
+    const [tripsInWindow, transactionsInWindow] = await Promise.all([
+      prisma.trip.findMany({
+        where: {
+          driverId: id,
+          startedAt: { gte: windowStart, lte: windowEnd },
+        },
+        include: {
+          route: {
+            select: { id: true, fromName: true, toName: true, fare: true },
+          },
+        },
+        orderBy: { startedAt: 'desc' },
+        take: 250,
+      }),
+      prisma.transaction.findMany({
+        where: {
+          driverId: id,
+          createdAt: { gte: windowStart, lte: windowEnd },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 250,
+      }),
+    ]);
+
+    const formatDayKey = (d: Date) =>
+      new Date(d.getTime() + addisOffsetMs).toISOString().slice(0, 10);
+
+    const bucketMap = new Map<
+      string,
+      { key: string; label: string; trips: number; income: number }
+    >();
+
+    if (range === 'daily' || range === 'custom') {
+      const startAddis = new Date(windowStart.getTime() + addisOffsetMs);
+      const endAddis = new Date(windowEnd.getTime() + addisOffsetMs);
+      const cursor = new Date(
+        Date.UTC(
+          startAddis.getUTCFullYear(),
+          startAddis.getUTCMonth(),
+          startAddis.getUTCDate(),
+        ),
+      );
+      const endDay = Date.UTC(
+        endAddis.getUTCFullYear(),
+        endAddis.getUTCMonth(),
+        endAddis.getUTCDate(),
+      );
+      const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      let safety = 0;
+      while (cursor.getTime() <= endDay && safety < 62) {
+        const key = cursor.toISOString().slice(0, 10);
+        const label =
+          range === 'daily'
+            ? weekdays[cursor.getUTCDay()]
+            : key.slice(5);
+        bucketMap.set(key, { key, label, trips: 0, income: 0 });
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+        safety++;
+      }
+    } else if (range === 'weekly') {
+      for (let i = 7; i >= 0; i--) {
+        const wkStartUtc = todayMidnightUtc - (i * 7 + 6) * 24 * 60 * 60 * 1000;
+        const wkDate = new Date(wkStartUtc);
+        const key = wkDate.toISOString().slice(0, 10);
+        bucketMap.set(key, {
+          key,
+          label: `Wk ${8 - i}`,
+          trips: 0,
+          income: 0,
+        });
+      }
+    } else {
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(
+          Date.UTC(addisNow.getUTCFullYear(), addisNow.getUTCMonth() - i, 1),
+        );
+        const key = d.toISOString().slice(0, 7);
+        bucketMap.set(key, {
+          key,
+          label: months[d.getUTCMonth()],
+          trips: 0,
+          income: 0,
+        });
+      }
+    }
+
+    const resolveBucketKey = (dt: Date): string | null => {
+      const addisDt = new Date(dt.getTime() + addisOffsetMs);
+      if (range === 'monthly') {
+        return addisDt.toISOString().slice(0, 7);
+      }
+      if (range === 'weekly') {
+        const dayUtc = Date.UTC(
+          addisDt.getUTCFullYear(),
+          addisDt.getUTCMonth(),
+          addisDt.getUTCDate(),
+        );
+        const keys = Array.from(bucketMap.keys()).sort();
+        for (let i = keys.length - 1; i >= 0; i--) {
+          if (dayUtc >= new Date(`${keys[i]}T00:00:00Z`).getTime()) {
+            return keys[i];
+          }
+        }
+        return keys[0] ?? null;
+      }
+      return formatDayKey(dt);
+    };
+
+    const routeUsage = new Map<
+      string,
+      { routeId: string | null; label: string; tripsCount: number; income: number }
+    >();
+
+    let totalPassengers = 0;
+    for (const trip of tripsInWindow) {
+      totalPassengers += trip.ridersCount;
+      const bKey = resolveBucketKey(trip.startedAt);
+      if (bKey && bucketMap.has(bKey)) {
+        bucketMap.get(bKey)!.trips += 1;
+      }
+      const routeLabel = trip.route
+        ? `${trip.route.fromName} – ${trip.route.toName}`
+        : 'Unassigned Route';
+      const rKey = trip.route?.id ?? 'unassigned';
+      const curr = routeUsage.get(rKey) ?? {
+        routeId: trip.route?.id ?? null,
+        label: routeLabel,
+        tripsCount: 0,
+        income: 0,
+      };
+      curr.tripsCount += 1;
+      curr.income += Number(trip.totalPaid);
+      routeUsage.set(rKey, curr);
+    }
+
+    let totalFareIncome = 0;
+    for (const tx of transactionsInWindow) {
+      if (tx.type === 'FARE' && tx.status === 'COMPLETED') {
+        const amt = Number(tx.amount);
+        totalFareIncome += amt;
+        const bKey = resolveBucketKey(tx.createdAt);
+        if (bKey && bucketMap.has(bKey)) {
+          bucketMap.get(bKey)!.income += amt;
+        }
+      }
+    }
+
+    const totalTripsInWindow = tripsInWindow.length;
+    const topRoutes = Array.from(routeUsage.values())
+      .sort((a, b) => b.tripsCount - a.tripsCount || b.income - a.income)
+      .slice(0, 5)
+      .map((r) => ({
+        ...r,
+        sharePercent:
+          totalTripsInWindow > 0
+            ? Math.round((r.tripsCount / totalTripsInWindow) * 100)
+            : 0,
+      }));
+
     res.json({
-      driver: serializeDriver(driver),
+      range,
+      windowStart: windowStart.toISOString(),
+      windowEnd: windowEnd.toISOString(),
+      driver: {
+        ...serializeDriver(driver),
+        phone: maskPhoneForRole(driver.phone, req.adminRole) ?? '',
+      },
+      periodSummary: {
+        totalTrips: totalTripsInWindow,
+        totalPassengers,
+        totalIncome: totalFareIncome,
+        routesCovered: Math.max(
+          routeUsage.size,
+          driver.routes.length,
+        ),
+      },
+      trendSeries: Array.from(bucketMap.values()),
+      topRoutes,
       routes: driver.routes.map(serializeRoute),
-      trips: driver.trips.map(serializeTrip),
-      transactions: driver.transactions.map(serializeTransaction),
+      trips: tripsInWindow.map((t) => ({
+        ...serializeTrip(t),
+        route: t.route
+          ? {
+              id: t.route.id,
+              fromName: t.route.fromName,
+              toName: t.route.toName,
+              fare: Number(t.route.fare),
+            }
+          : null,
+      })),
+      transactions: transactionsInWindow.map(serializeTransaction),
     });
   }),
 );
 
 adminRouter.patch(
   '/drivers/:id',
+  requirePermission('DRIVERS_VERIFY'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
     const input = updateDriverAdminSchema.parse(req.body);
@@ -276,6 +1387,15 @@ adminRouter.patch(
       data: input,
     });
 
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminPhone ?? req.adminEmail,
+      action: 'DRIVER_UPDATED',
+      status: 'SUCCESS',
+      details: `Updated driver ${updated.driverCode} (verified=${updated.isVerified})`,
+      req,
+    });
+
     if (input.isVerified === true && !existing.isVerified) {
       const boot = await buildDriverBootstrap(id);
       res.json({ driver: boot.driver });
@@ -286,21 +1406,45 @@ adminRouter.patch(
   }),
 );
 
-adminRouter.delete(
-  '/drivers/:id',
+adminRouter.patch(
+  '/drivers/:id/status',
+  requirePermission('DRIVERS_VERIFY'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
+    const input = driverDeactivateSchema.parse(req.body);
     const existing = await prisma.driver.findUnique({ where: { id } });
     if (!existing) {
       throw new HttpError(404, 'Driver not found');
     }
-    await prisma.driver.delete({ where: { id } });
-    res.json({ ok: true });
+
+    const updated = await prisma.driver.update({
+      where: { id },
+      data: {
+        isSuspended: input.isSuspended,
+        suspendedReason: input.isSuspended
+          ? input.reason?.trim() || 'Deactivated by staff'
+          : null,
+        suspendedAt: input.isSuspended ? new Date() : null,
+        ...(input.isSuspended ? { isVerified: false } : {}),
+      },
+    });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminPhone ?? req.adminEmail,
+      action: input.isSuspended ? 'DRIVER_DEACTIVATED' : 'DRIVER_REACTIVATED',
+      status: 'SUCCESS',
+      details: `Driver ${updated.driverCode}${input.reason ? `: ${input.reason}` : ''}`,
+      req,
+    });
+
+    res.json({ driver: serializeDriver(updated) });
   }),
 );
 
 adminRouter.get(
   '/trips',
+  requirePermission('DRIVERS_VIEW'),
   asyncHandler(async (req, res) => {
     const status = String(req.query.status ?? 'ALL');
     const where: Record<string, unknown> = {};
@@ -333,7 +1477,12 @@ adminRouter.get(
       trips: trips.map((t) => ({
         ...serializeTrip(t),
         seats: parseSeatsJson(t.seatsJson, t.seatCount),
-        driver: t.driver,
+        driver: t.driver
+          ? {
+              ...t.driver,
+              phone: maskPhoneForRole(t.driver.phone, req.adminRole) ?? '',
+            }
+          : null,
         route: t.route
           ? { ...t.route, fare: Number(t.route.fare) }
           : null,
@@ -344,6 +1493,7 @@ adminRouter.get(
 
 adminRouter.post(
   '/trips/:id/finish',
+  requirePermission('DRIVERS_VERIFY'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
     const existing = await prisma.trip.findUnique({ where: { id } });
@@ -372,14 +1522,35 @@ adminRouter.post(
 
 adminRouter.get(
   '/transactions',
+  requirePermission('TRANSACTIONS_VIEW'),
   asyncHandler(async (req, res) => {
     const type = String(req.query.type ?? 'ALL');
     const status = String(req.query.status ?? 'ALL');
     const search = String(req.query.search ?? '').trim();
 
+    if (
+      type === 'WITHDRAWAL' &&
+      !hasPermission(req.adminRole, 'WITHDRAWALS_RECONCILE')
+    ) {
+      throw new HttpError(403, 'You do not have permission to view withdrawals.');
+    }
+
     const where: Record<string, unknown> = {};
-    if (type === 'FARE' || type === 'WITHDRAWAL') where.type = type;
-    if (status === 'PENDING' || status === 'COMPLETED' || status === 'FAILED') {
+    if (
+      type === 'FARE' ||
+      type === 'WITHDRAWAL' ||
+      type === TransactionType.REFUND
+    ) {
+      where.type = type;
+    } else if (!hasPermission(req.adminRole, 'WITHDRAWALS_RECONCILE')) {
+      where.type = { in: ['FARE', TransactionType.REFUND] };
+    }
+    if (
+      status === 'PENDING' ||
+      status === 'PROCESSING' ||
+      status === 'COMPLETED' ||
+      status === 'FAILED'
+    ) {
       where.status = status;
     }
     if (search.length > 0) {
@@ -393,69 +1564,17 @@ adminRouter.get(
       };
     }
 
-    const transactions = await prisma.transaction.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      take: 150,
-      include: {
-        driver: {
-          select: {
-            id: true,
-            fullName: true,
-            phone: true,
-            driverCode: true,
-            plateNumber: true,
-          },
-        },
-      },
-    });
+    const canViewFinance = hasPermission(
+      req.adminRole,
+      'FINANCIAL_SUMMARY_VIEW',
+    );
 
-    res.json({
-      transactions: transactions.map((tx) => ({
-        ...serializeTransaction(tx),
-        driver: tx.driver,
-      })),
-    });
-  }),
-);
-
-adminRouter.patch(
-  '/transactions/:id/status',
-  asyncHandler(async (req, res) => {
-    const id = String(req.params.id);
-    const { status } = updateTxStatusSchema.parse(req.body);
-
-    const updated = await prisma.$transaction(
-      async (tx) => {
-        const existing = await tx.transaction.findUnique({ where: { id } });
-        if (!existing) {
-          throw new HttpError(404, 'Transaction not found');
-        }
-
-        // Refund driver wallet if a withdrawal transitions into FAILED
-        if (
-          existing.type === 'WITHDRAWAL' &&
-          existing.status !== 'FAILED' &&
-          status === 'FAILED'
-        ) {
-          await tx.driver.update({
-            where: { id: existing.driverId },
-            data: { balance: { increment: existing.amount } },
-          });
-        } else if (
-          existing.type === 'WITHDRAWAL' &&
-          existing.status === 'FAILED' &&
-          status !== 'FAILED'
-        ) {
-          await tx.driver.update({
-            where: { id: existing.driverId },
-            data: { balance: { decrement: existing.amount } },
-          });
-        }
-
-        return tx.transaction.update({
-          where: { id },
-          data: { status },
+    const [transactions, fareAgg, legacyGrossAgg, commissionConfig] =
+      await Promise.all([
+        prisma.transaction.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          take: 150,
           include: {
             driver: {
               select: {
@@ -467,15 +1586,111 @@ adminRouter.patch(
               },
             },
           },
-        });
-      },
-      { maxWait: 15000, timeout: 20000 },
-    );
+        }),
+        canViewFinance
+          ? prisma.transaction.aggregate({
+              where: {
+                ...where,
+                type: 'FARE',
+                status: 'COMPLETED',
+              },
+              _sum: {
+                amount: true,
+                grossAmount: true,
+                commissionAmount: true,
+                addispayShareAmount: true,
+                tarifpayShareAmount: true,
+              },
+            })
+          : Promise.resolve(null),
+        canViewFinance
+          ? prisma.transaction.aggregate({
+              where: {
+                ...where,
+                type: 'FARE',
+                status: 'COMPLETED',
+                grossAmount: null,
+              },
+              _sum: { amount: true },
+            })
+          : Promise.resolve(null),
+        canViewFinance ? getCommissionConfigRecord() : Promise.resolve(null),
+      ]);
+
+    const grossTotal = canViewFinance
+      ? Number(
+          (
+            Number(fareAgg?._sum.grossAmount ?? 0) +
+            Number(legacyGrossAgg?._sum.amount ?? 0)
+          ).toFixed(2),
+        )
+      : 0;
+
+    res.json({
+      ...(canViewFinance
+        ? {
+            commissionSummary: {
+              commissionConfigured: Boolean(commissionConfig?.isConfigured),
+              grossTotal,
+              driverNetTotal: Number(fareAgg?._sum.amount ?? 0),
+              commissionTotal: Number(fareAgg?._sum.commissionAmount ?? 0),
+              addispayShareTotal: Number(fareAgg?._sum.addispayShareAmount ?? 0),
+              tarifpayShareTotal: Number(fareAgg?._sum.tarifpayShareAmount ?? 0),
+            },
+          }
+        : {}),
+      transactions: transactions.map((tx) => {
+        const serialized = serializeTransaction(tx);
+        return {
+          ...serialized,
+          ...(!canViewFinance
+            ? {
+                amount: serialized.grossAmount ?? serialized.amount,
+                commissionAmount: undefined,
+                addispayShareAmount: undefined,
+                tarifpayShareAmount: undefined,
+                commissionPercentApplied: undefined,
+                addispaySharePercentApplied: undefined,
+                tarifpaySharePercentApplied: undefined,
+              }
+            : {}),
+          driver: tx.driver
+            ? {
+                ...tx.driver,
+                phone: maskPhoneForRole(tx.driver.phone, req.adminRole) ?? '',
+              }
+            : null,
+        };
+      }),
+    });
+  }),
+);
+
+adminRouter.patch(
+  '/transactions/:id/status',
+  requirePermission('WITHDRAWALS_RECONCILE'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    const { status, reference, reason } = updateTxStatusSchema.parse(req.body);
+
+    const updated = await transitionWithdrawalStatus({
+      transactionId: id,
+      status,
+      reference,
+      reason,
+      adminActor: req.adminPhone ?? req.adminEmail ?? 'STAFF',
+      req,
+    });
 
     res.json({
       transaction: {
         ...serializeTransaction(updated),
-        driver: updated.driver,
+        driver: updated.driver
+          ? {
+              ...updated.driver,
+              phone: maskPhoneForRole(updated.driver.phone, req.adminRole) ?? '',
+            }
+          : null,
       },
     });
   }),
@@ -483,6 +1698,7 @@ adminRouter.patch(
 
 adminRouter.get(
   '/routes',
+  requirePermission('DRIVERS_VIEW'),
   asyncHandler(async (req, res) => {
     const search = String(req.query.search ?? '').trim();
     const where: Record<string, unknown> = {};
@@ -528,7 +1744,7 @@ adminRouter.get(
         driver: {
           id: r.driver.id,
           fullName: r.driver.fullName,
-          phone: r.driver.phone,
+          phone: maskPhoneForRole(r.driver.phone, req.adminRole) ?? '',
           driverCode: r.driver.driverCode,
           plateNumber: r.driver.plateNumber,
         },
@@ -537,9 +1753,10 @@ adminRouter.get(
   }),
 );
 
-// Safe manual GeezSMS test routes (protected by requireAdmin)
+// Safe manual GeezSMS test routes (protected by SETTINGS_MANAGE)
 adminRouter.get(
   '/sms/balance',
+  requirePermission('SETTINGS_MANAGE'),
   asyncHandler(async (_req, res) => {
     const result = await checkBalance();
     res.json(result);
@@ -548,6 +1765,7 @@ adminRouter.get(
 
 adminRouter.post(
   '/sms/test-send',
+  requirePermission('SETTINGS_MANAGE'),
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -563,6 +1781,7 @@ adminRouter.post(
 
 adminRouter.post(
   '/sms/test-otp',
+  requirePermission('SETTINGS_MANAGE'),
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -576,6 +1795,7 @@ adminRouter.post(
 
 adminRouter.post(
   '/sms/test-bulk',
+  requirePermission('SETTINGS_MANAGE'),
   asyncHandler(async (req, res) => {
     const body = z
       .object({
@@ -601,7 +1821,12 @@ adminRouter.post(
 // INSA & Production Security Readiness Checklist
 adminRouter.get(
   '/security-checklist',
+  requirePermission('SETTINGS_MANAGE'),
   asyncHandler(async (_req, res) => {
+    const activeSuperAdminCount = await prisma.adminAccount.count({
+      where: { role: AdminRole.SUPER_ADMIN, isActive: true },
+    });
+
     const checks = [
       {
         id: 'node_env',
@@ -618,10 +1843,10 @@ adminRouter.get(
         detail: `length=${env.JWT_SECRET.length}`,
       },
       {
-        id: 'admin_password',
-        label: 'Non-default ADMIN_PASSWORD',
-        passed: env.ADMIN_PASSWORD !== 'admin123456' && env.ADMIN_PASSWORD.length >= 12,
-        detail: env.ADMIN_PASSWORD === 'admin123456' ? 'Using default password' : 'Custom password set',
+        id: 'super_admin_account',
+        label: 'Database Super Admin account provisioned',
+        passed: activeSuperAdminCount > 0,
+        detail: `${activeSuperAdminCount} active SUPER_ADMIN account(s)`,
       },
       {
         id: 'cors_origin',
@@ -643,11 +1868,9 @@ adminRouter.get(
       },
       {
         id: 'gateway_live',
-        label: 'Payment gateway live configured (AddisPay / Telebirr)',
-        passed:
-          isAddisPayLiveConfigured() ||
-          (isTelebirrLiveConfigured() && Boolean(env.TELEBIRR_PUBLIC_KEY)),
-        detail: `ADDISPAY_MODE=${env.ADDISPAY_MODE}, TELEBIRR_MODE=${env.TELEBIRR_MODE}`,
+        label: 'AddisPay payment gateway live configured',
+        passed: isAddisPayLiveConfigured(),
+        detail: `ADDISPAY_MODE=${env.ADDISPAY_MODE}`,
       },
       {
         id: 'geezsms',
@@ -673,6 +1896,360 @@ adminRouter.get(
       totalCount: checks.length,
       checks,
       recentAuditLogs,
+    });
+  }),
+);
+
+adminRouter.get(
+  '/audit-logs',
+  requirePermission('AUDIT_LOGS_VIEW'),
+  asyncHandler(async (req, res) => {
+    const rawPage = Number(req.query.page ?? 1);
+    const rawPageSize = Number(req.query.pageSize ?? 20);
+    const requestedPage =
+      Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const pageSize =
+      Number.isFinite(rawPageSize) && rawPageSize >= 1
+        ? Math.min(50, Math.floor(rawPageSize))
+        : 20;
+
+    const dateParam = String(req.query.date ?? '').trim();
+    const fromParam = String(req.query.from ?? '').trim();
+    const toParam = String(req.query.to ?? '').trim();
+    const actorTypeParam = String(req.query.actorType ?? '').trim().toUpperCase();
+    const statusParam = String(req.query.status ?? '').trim().toUpperCase();
+    const search = String(req.query.search ?? '').trim();
+
+    const addisOffsetMs = 3 * 60 * 60 * 1000;
+    const toAddisDateKey = (d: Date) =>
+      new Date(d.getTime() + addisOffsetMs).toISOString().slice(0, 10);
+    const isIsoDate = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val);
+
+    const latestLog = await prisma.auditLog.findFirst({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { createdAt: true },
+    });
+    const latestDate = latestLog ? toAddisDateKey(latestLog.createdAt) : null;
+
+    const where: Prisma.AuditLogWhereInput = {};
+    let effectiveDate: string | null = null;
+
+    if (dateParam.toLowerCase() === 'latest') {
+      if (latestDate) {
+        effectiveDate = latestDate;
+        where.createdAt = {
+          gte: new Date(`${latestDate}T00:00:00+03:00`),
+          lte: new Date(`${latestDate}T23:59:59.999+03:00`),
+        };
+      }
+    } else if (dateParam && isIsoDate(dateParam)) {
+      const start = new Date(`${dateParam}T00:00:00+03:00`);
+      const end = new Date(`${dateParam}T23:59:59.999+03:00`);
+      if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+        effectiveDate = dateParam;
+        where.createdAt = { gte: start, lte: end };
+      }
+    } else if (fromParam || toParam) {
+      const createdFilter: Prisma.DateTimeFilter = {};
+      if (fromParam && isIsoDate(fromParam)) {
+        const start = new Date(`${fromParam}T00:00:00+03:00`);
+        if (!Number.isNaN(start.getTime())) createdFilter.gte = start;
+      }
+      if (toParam && isIsoDate(toParam)) {
+        const end = new Date(`${toParam}T23:59:59.999+03:00`);
+        if (!Number.isNaN(end.getTime())) createdFilter.lte = end;
+      }
+      if (createdFilter.gte || createdFilter.lte) {
+        where.createdAt = createdFilter;
+      }
+    }
+
+    if (actorTypeParam && actorTypeParam !== 'ALL') {
+      where.actorType = actorTypeParam;
+    }
+    if (statusParam && statusParam !== 'ALL') {
+      where.status = statusParam;
+    }
+    if (search) {
+      where.OR = [
+        { action: { contains: search } },
+        { actorId: { contains: search } },
+        { actorType: { contains: search } },
+        { details: { contains: search } },
+        { ip: { contains: search } },
+      ];
+    }
+
+    const total = await prisma.auditLog.count({ where });
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+
+    const items = await prisma.auditLog.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+
+    res.json({
+      items: items.map((item) => ({
+        id: item.id,
+        actorType: item.actorType,
+        actorId: item.actorId,
+        action: item.action,
+        status: item.status,
+        ip: item.ip,
+        details: item.details,
+        createdAt: item.createdAt.toISOString(),
+      })),
+      total,
+      page,
+      pageSize,
+      totalPages,
+      latestDate,
+      effectiveDate,
+    });
+  }),
+);
+
+// Commission Agreement & Withdrawal Rules (Stage b)
+adminRouter.get(
+  '/commission-config',
+  requirePermission('WITHDRAWALS_RECONCILE', 'SETTINGS_MANAGE'),
+  asyncHandler(async (_req, res) => {
+    const config = await getCommissionConfigView();
+    res.json({ config });
+  }),
+);
+
+const commissionConfigUpdateSchema = z.object({
+  commissionPercent: z.union([z.number(), z.string()]),
+  addispaySharePercent: z.union([z.number(), z.string()]),
+  tarifpaySharePercent: z.union([z.number(), z.string()]),
+  withdrawalsEnabled: z.boolean().default(false),
+  minWithdrawalBirr: z.union([z.number(), z.string()]).default(50),
+  maxWithdrawalBirr: z.union([z.number(), z.string()]).default(25000),
+  dailyWithdrawalLimitBirr: z.union([z.number(), z.string()]).default(50000),
+});
+
+adminRouter.patch(
+  '/commission-config',
+  requirePermission('SETTINGS_MANAGE'),
+  asyncHandler(async (req, res) => {
+    const parsed = commissionConfigUpdateSchema.parse(req.body);
+    const validated = validateCommissionInput(parsed);
+    const existing = await getCommissionConfigRecord();
+
+    const saved = existing
+      ? await prisma.commissionConfig.update({
+          where: { id: existing.id },
+          data: {
+            isConfigured: true,
+            ...validated,
+            updatedById: req.adminId ?? null,
+          },
+          include: {
+            updatedBy: {
+              select: { id: true, fullName: true, phone: true },
+            },
+          },
+        })
+      : await prisma.commissionConfig.create({
+          data: {
+            isConfigured: true,
+            ...validated,
+            updatedById: req.adminId ?? null,
+          },
+          include: {
+            updatedBy: {
+              select: { id: true, fullName: true, phone: true },
+            },
+          },
+        });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminPhone ?? req.adminEmail,
+      action: 'COMMISSION_CONFIG_UPDATED',
+      status: 'SUCCESS',
+      req,
+      details: `rate=${validated.commissionPercent.toFixed(2)}% addispay=${validated.addispaySharePercent.toFixed(2)}% tarifpay=${validated.tarifpaySharePercent.toFixed(2)}% withdrawalsEnabled=${validated.withdrawalsEnabled}`,
+    });
+
+    res.json({
+      config: serializeCommissionConfig(saved),
+    });
+  }),
+);
+
+// Refund Requests Workflow (Stage d)
+adminRouter.get(
+  '/refund-requests',
+  requirePermission('REFUNDS_REQUEST', 'REFUNDS_APPROVE'),
+  asyncHandler(async (req, res) => {
+    const statusParam = String(req.query.status ?? 'ALL').toUpperCase();
+    const where: Prisma.RefundRequestWhereInput = {};
+    if (
+      statusParam === 'PENDING' ||
+      statusParam === 'APPROVED' ||
+      statusParam === 'REJECTED' ||
+      statusParam === 'COMPLETED'
+    ) {
+      where.status = statusParam as RefundRequestStatus;
+    }
+
+    const items = await prisma.refundRequest.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+      include: {
+        driver: {
+          select: {
+            id: true,
+            fullName: true,
+            phone: true,
+            driverCode: true,
+            plateNumber: true,
+            balance: true,
+          },
+        },
+        passenger: {
+          select: { id: true, fullName: true, phone: true },
+        },
+        requestedBy: {
+          select: { id: true, fullName: true, role: true },
+        },
+        reviewedBy: {
+          select: { id: true, fullName: true, role: true },
+        },
+        completedBy: {
+          select: { id: true, fullName: true, role: true },
+        },
+      },
+    });
+
+    res.json({
+      refundRequests: items.map((item) =>
+        serializeRefundRequest(item, req.adminRole),
+      ),
+    });
+  }),
+);
+
+const createRefundRequestSchema = z.object({
+  merchOrderId: z.string().trim().min(4).max(64),
+  seatNumbers: z.array(z.coerce.number().int().min(1).max(40)).optional(),
+  reason: z.string().trim().min(5).max(300),
+});
+
+adminRouter.post(
+  '/refund-requests',
+  requirePermission('REFUNDS_REQUEST'),
+  asyncHandler(async (req, res) => {
+    if (!req.adminId) {
+      throw new HttpError(401, 'Staff account ID required.');
+    }
+    const input = createRefundRequestSchema.parse(req.body);
+    const created = await createRefundRequest({
+      merchOrderId: input.merchOrderId,
+      seatNumbers: input.seatNumbers,
+      reason: input.reason,
+      requestedById: req.adminId,
+      actorLabel: req.adminPhone ?? req.adminEmail ?? req.adminId,
+      req,
+    });
+
+    res.status(201).json({
+      refundRequest: serializeRefundRequest(created, req.adminRole),
+    });
+  }),
+);
+
+const reviewRefundSchema = z.object({
+  reviewNote: z.string().trim().max(300).optional(),
+});
+
+adminRouter.patch(
+  '/refund-requests/:id/approve',
+  requirePermission('REFUNDS_APPROVE'),
+  asyncHandler(async (req, res) => {
+    if (!req.adminId) {
+      throw new HttpError(401, 'Staff account ID required.');
+    }
+    const id = String(req.params.id);
+    const { reviewNote } = reviewRefundSchema.parse(req.body ?? {});
+    const result = await approveRefundRequest({
+      requestId: id,
+      reviewerId: req.adminId,
+      reviewerLabel: req.adminPhone ?? req.adminEmail ?? req.adminId,
+      reviewNote,
+      req,
+    });
+
+    res.json({
+      ok: true,
+      refundRequest: serializeRefundRequest(result.refundRequest, req.adminRole),
+      invalidatedEntryNumbers: result.invalidatedEntryNumbers,
+    });
+  }),
+);
+
+const rejectRefundSchema = z.object({
+  reviewNote: z.string().trim().min(3).max(300),
+});
+
+adminRouter.patch(
+  '/refund-requests/:id/reject',
+  requirePermission('REFUNDS_APPROVE'),
+  asyncHandler(async (req, res) => {
+    if (!req.adminId) {
+      throw new HttpError(401, 'Staff account ID required.');
+    }
+    const id = String(req.params.id);
+    const { reviewNote } = rejectRefundSchema.parse(req.body);
+    const updated = await rejectRefundRequest({
+      requestId: id,
+      reviewerId: req.adminId,
+      reviewerLabel: req.adminPhone ?? req.adminEmail ?? req.adminId,
+      reviewNote,
+      req,
+    });
+
+    res.json({
+      ok: true,
+      refundRequest: serializeRefundRequest(updated, req.adminRole),
+    });
+  }),
+);
+
+const completeRefundSchema = z.object({
+  transferReference: z
+    .string()
+    .trim()
+    .min(3, 'Enter the manual payout/transfer reference (min 3 chars).')
+    .max(128),
+});
+
+adminRouter.patch(
+  '/refund-requests/:id/complete',
+  requirePermission('REFUNDS_APPROVE'),
+  asyncHandler(async (req, res) => {
+    if (!req.adminId) {
+      throw new HttpError(401, 'Staff account ID required.');
+    }
+    const id = String(req.params.id);
+    const { transferReference } = completeRefundSchema.parse(req.body);
+    const updated = await completeRefundRequest({
+      requestId: id,
+      completedById: req.adminId,
+      completedByLabel: req.adminPhone ?? req.adminEmail ?? req.adminId,
+      transferReference,
+      req,
+    });
+
+    res.json({
+      ok: true,
+      refundRequest: serializeRefundRequest(updated, req.adminRole),
     });
   }),
 );

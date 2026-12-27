@@ -1,44 +1,132 @@
-import { Search } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { adminApiRequest, formatAddisDate, formatEtb } from '../../lib/api';
-import type { AdminTransactionItem } from '../../types';
+import type {
+  AdminTransactionItem,
+  Lang,
+  StaffPermission,
+  TransactionCommissionSummary,
+} from '../../types';
 
-export function TransactionsPage() {
+export type LedgerMode = 'FARE' | 'WITHDRAWAL';
+
+type StatusFilter = 'ALL' | 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+
+export function TransactionsLedgerView({
+  mode,
+  lang = 'en',
+  permissions = [],
+}: {
+  mode: LedgerMode;
+  lang?: Lang;
+  permissions?: StaffPermission[];
+}) {
+  const canRequestRefund = permissions.includes('REFUNDS_REQUEST');
+  const canViewFinance = permissions.includes('FINANCIAL_SUMMARY_VIEW');
   const [transactions, setTransactions] = useState<AdminTransactionItem[]>([]);
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'FARE' | 'WITHDRAWAL'>('ALL');
+  const [commissionSummary, setCommissionSummary] =
+    useState<TransactionCommissionSummary | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const isWithdrawal = mode === 'WITHDRAWAL';
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ type: typeFilter, search });
-      const res = await adminApiRequest<{ transactions: AdminTransactionItem[] }>(
-        `/admin/transactions?${qs.toString()}`,
-      );
+      const qs = new URLSearchParams({
+        type: mode,
+        status: statusFilter,
+        search,
+      });
+      const res = await adminApiRequest<{
+        transactions: AdminTransactionItem[];
+        commissionSummary?: TransactionCommissionSummary;
+      }>(`/admin/transactions?${qs.toString()}`);
       setTransactions(res.transactions);
+      setCommissionSummary(res.commissionSummary ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load transactions');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isWithdrawal
+            ? 'Failed to load withdrawals'
+            : 'Failed to load transactions',
+      );
     } finally {
       setLoading(false);
     }
-  }, [typeFilter, search]);
+  }, [mode, statusFilter, search, isWithdrawal]);
 
   useEffect(() => {
     const timer = setTimeout(() => void load(), 200);
     return () => clearTimeout(timer);
   }, [load]);
 
+  async function requestRefundForOrder(orderRef: string) {
+    setError(null);
+    const reason = window.prompt(
+      `Submit refund request for payment order ${orderRef}. Enter reason (min 5 characters):`,
+    );
+    if (reason === null) return;
+    if (reason.trim().length < 5) {
+      setError('Enter a refund reason of at least 5 characters.');
+      return;
+    }
+    try {
+      await adminApiRequest('/admin/refund-requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          merchOrderId: orderRef,
+          reason: reason.trim(),
+        }),
+      });
+      window.alert(
+        `Refund request submitted for ${orderRef}. Finance Officer, CEO, or System Admin can review it in the Refunds tab.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not submit refund request',
+      );
+    }
+  }
+
   async function updateStatus(
     id: string,
-    status: 'COMPLETED' | 'FAILED',
+    status: 'PROCESSING' | 'COMPLETED' | 'FAILED',
   ) {
+    setError(null);
+    let reference: string | undefined;
+    let reason: string | undefined;
+
+    if (status === 'COMPLETED') {
+      const refInput = window.prompt(
+        'Enter verified external transfer / payout reference (min 3 characters):',
+      );
+      if (refInput === null) return;
+      if (refInput.trim().length < 3) {
+        setError(
+          'A verified transfer or payout reference (min 3 characters) is required to mark a withdrawal COMPLETED.',
+        );
+        return;
+      }
+      reference = refInput.trim();
+    } else if (status === 'FAILED') {
+      const reasonInput = window.prompt(
+        'Enter verified failure reason (driver balance will be restored once):',
+        'Bank/wallet payout rejected',
+      );
+      if (reasonInput === null) return;
+      reason = reasonInput.trim() || 'Payout failed — verified reversal';
+    }
+
     try {
       await adminApiRequest(`/admin/transactions/${id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, reference, reason }),
       });
       await load();
     } catch (err) {
@@ -48,11 +136,27 @@ export function TransactionsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Transactions & Withdrawals</h1>
-        <p className="text-sm text-slate-500">
-          Audit passenger fare deposits and manage driver withdrawal payouts
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {isWithdrawal ? 'Withdrawals' : 'Transactions'}
+          </h1>
+          <p className="text-sm text-slate-500">
+            {isWithdrawal
+              ? 'Review and settle driver withdrawal payout requests'
+              : 'Audit passenger fare payments across active and completed trips'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -68,21 +172,77 @@ export function TransactionsPage() {
         </div>
 
         <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
-          {(['ALL', 'FARE', 'WITHDRAWAL'] as const).map((t) => (
+          {(['ALL', 'PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'] as const).map((s) => (
             <button
-              key={t}
-              onClick={() => setTypeFilter(t)}
+              key={s}
+              type="button"
+              onClick={() => setStatusFilter(s)}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                typeFilter === t
+                statusFilter === s
                   ? 'bg-[#FDB82B] text-[#2B1D00]'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              {t === 'ALL' ? 'All' : t === 'FARE' ? 'Fares' : 'Withdrawals'}
+              {s === 'ALL'
+                ? 'All'
+                : s === 'PENDING'
+                  ? 'Pending'
+                  : s === 'PROCESSING'
+                    ? 'Processing'
+                    : s === 'COMPLETED'
+                      ? 'Completed'
+                      : 'Failed'}
             </button>
           ))}
         </div>
       </div>
+
+      {!isWithdrawal && canViewFinance && commissionSummary && !commissionSummary.commissionConfigured && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>
+            Commission agreement is not configured yet. Live AddisPay payments remain blocked until Super Admin saves a commission split in Settings.
+          </span>
+        </div>
+      )}
+
+      {!isWithdrawal && canViewFinance && commissionSummary && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <div className="text-[11px] font-bold text-slate-500 uppercase">
+              Gross Fares
+            </div>
+            <div className="mt-1 text-lg font-extrabold text-slate-900">
+              {formatEtb(commissionSummary.grossTotal)} Birr
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <div className="text-[11px] font-bold text-slate-500 uppercase">
+              Driver Net Credited
+            </div>
+            <div className="mt-1 text-lg font-extrabold text-emerald-700">
+              {formatEtb(commissionSummary.driverNetTotal)} Birr
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <div className="text-[11px] font-bold text-slate-500 uppercase">
+              Total Commission
+            </div>
+            <div className="mt-1 text-lg font-extrabold text-amber-700">
+              {formatEtb(commissionSummary.commissionTotal)} Birr
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <div className="text-[11px] font-bold text-slate-500 uppercase">
+              Commission Split
+            </div>
+            <div className="mt-1 text-xs font-bold text-slate-700">
+              AddisPay: {formatEtb(commissionSummary.addispayShareTotal)} · TarifPay:{' '}
+              {formatEtb(commissionSummary.tarifpayShareTotal)} Birr
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -96,24 +256,48 @@ export function TransactionsPage() {
             <thead className="border-b border-slate-100 bg-slate-50 text-xs font-bold tracking-wide text-slate-500 uppercase">
               <tr>
                 <th className="px-5 py-3.5">Driver</th>
-                <th className="px-5 py-3.5">Type</th>
-                <th className="px-5 py-3.5">Amount</th>
+                {!isWithdrawal && <th className="px-5 py-3.5">Seat</th>}
+                <th className="px-5 py-3.5">
+                  {isWithdrawal
+                    ? 'Amount'
+                    : canViewFinance
+                      ? 'Driver Net / Gross'
+                      : 'Fare Amount'}
+                </th>
+                {!isWithdrawal && canViewFinance && (
+                  <th className="px-5 py-3.5">Commission Split</th>
+                )}
                 <th className="px-5 py-3.5">Status</th>
-                <th className="px-5 py-3.5">Date (EAT)</th>
-                <th className="px-5 py-3.5 text-right">Action</th>
+                <th className="px-5 py-3.5">
+                  {isWithdrawal ? 'Payout / Reference' : 'Reference'}
+                </th>
+                <th className="px-5 py-3.5">Date</th>
+                {(isWithdrawal || canRequestRefund) && (
+                  <th className="px-5 py-3.5 text-right">Action</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center text-slate-500">
-                    Loading transactions...
+                  <td
+                    colSpan={isWithdrawal ? 6 : canRequestRefund ? 8 : 7}
+                    className="px-5 py-12 text-center text-slate-500"
+                  >
+                    {isWithdrawal
+                      ? 'Loading withdrawals...'
+                      : 'Loading transactions...'}
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center text-slate-500">
-                    No transactions found
+                  <td
+                    colSpan={isWithdrawal ? 6 : canRequestRefund ? 8 : 7}
+                    className="px-5 py-12 text-center text-slate-500"
+                  >
+                    {isWithdrawal
+                      ? 'No withdrawals found'
+                      : 'No transactions found'}
                   </td>
                 </tr>
               ) : (
@@ -124,70 +308,139 @@ export function TransactionsPage() {
                         {tx.driver?.fullName ?? 'Driver'}
                       </div>
                       <div className="text-xs text-slate-500">
-                        +251{tx.driver?.phone} · {tx.driver?.plateNumber}
+                        {tx.driver?.phone
+                          ? tx.driver.phone.startsWith('+')
+                            ? tx.driver.phone
+                            : `+251${tx.driver.phone}`
+                          : '—'}{' '}
+                        · {tx.driver?.plateNumber}
                       </div>
                     </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                          tx.type === 'WITHDRAWAL'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-700'
-                        }`}
-                      >
-                        {tx.type === 'WITHDRAWAL'
-                          ? 'Withdrawal'
-                          : `Fare${tx.seatNumber ? ` · Seat ${tx.seatNumber}` : ''}`}
-                      </span>
-                    </td>
+                    {!isWithdrawal && (
+                      <td className="px-5 py-3.5">
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                          {tx.seatNumber ? `Seat ${tx.seatNumber}` : 'Fare'}
+                        </span>
+                      </td>
+                    )}
                     <td
                       className={`px-5 py-3.5 font-bold ${
-                        tx.type === 'WITHDRAWAL' ? 'text-rose-600' : 'text-emerald-600'
+                        isWithdrawal ? 'text-rose-600' : 'text-emerald-600'
                       }`}
                     >
-                      {tx.type === 'WITHDRAWAL' ? '−' : '+'}
-                      {formatEtb(tx.amount)} Birr
+                      <div>
+                        {isWithdrawal ? '−' : '+'}
+                        {formatEtb(tx.amount)} Birr
+                      </div>
+                      {!isWithdrawal &&
+                        tx.grossAmount !== undefined &&
+                        tx.grossAmount !== tx.amount && (
+                          <div className="text-[11px] font-medium text-slate-500">
+                            Gross: {formatEtb(tx.grossAmount)} Birr
+                          </div>
+                        )}
                     </td>
+                    {!isWithdrawal && canViewFinance && (
+                      <td className="px-5 py-3.5 text-xs text-slate-600">
+                        {tx.commissionAmount && tx.commissionAmount > 0 ? (
+                          <div>
+                            <div className="font-bold text-slate-800">
+                              {formatEtb(tx.commissionAmount)} Birr (
+                              {(tx.commissionPercentApplied ?? 0).toFixed(2)}%)
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              AP {formatEtb(tx.addispayShareAmount ?? 0)} · TP{' '}
+                              {formatEtb(tx.tarifpayShareAmount ?? 0)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">0.00 Birr</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-5 py-3.5">
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
                           tx.status === 'COMPLETED'
                             ? 'bg-emerald-50 text-emerald-700'
-                            : tx.status === 'FAILED'
-                              ? 'bg-rose-50 text-rose-700'
-                              : 'bg-amber-50 text-amber-700'
+                            : tx.status === 'PROCESSING'
+                              ? 'bg-sky-50 text-sky-700'
+                              : tx.status === 'FAILED'
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-amber-50 text-amber-700'
                         }`}
                       >
                         {tx.status}
                       </span>
+                      {tx.failureReason && (
+                        <div className="mt-1 max-w-44 truncate text-[11px] text-rose-600" title={tx.failureReason}>
+                          {tx.failureReason}
+                        </div>
+                      )}
+                      {tx.balanceRestoredAt && (
+                        <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
+                          Balance restored
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-xs text-slate-500">
+                      {tx.reference ?? '—'}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-500">
-                      {formatAddisDate(tx.createdAt)}
+                      {formatAddisDate(tx.createdAt, lang)}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      {tx.type === 'WITHDRAWAL' ? (
-                        <div className="inline-flex gap-1.5">
-                          {tx.status !== 'COMPLETED' && (
+                    {!isWithdrawal && canRequestRefund && (
+                      <td className="px-5 py-3.5 text-right">
+                        {tx.type === 'FARE' &&
+                        tx.status === 'COMPLETED' &&
+                        tx.reference ? (
+                          <button
+                            type="button"
+                            onClick={() => void requestRefundForOrder(tx.reference!)}
+                            className="rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                          >
+                            Request Refund
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
+                    {isWithdrawal && (
+                      <td className="px-5 py-3.5 text-right">
+                        {tx.status === 'PENDING' || tx.status === 'PROCESSING' ? (
+                          <div className="inline-flex flex-wrap justify-end gap-1.5">
+                            {tx.status === 'PENDING' && (
+                              <button
+                                type="button"
+                                onClick={() => updateStatus(tx.id, 'PROCESSING')}
+                                className="rounded-lg bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-100"
+                              >
+                                Processing
+                              </button>
+                            )}
                             <button
+                              type="button"
                               onClick={() => updateStatus(tx.id, 'COMPLETED')}
                               className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
                             >
                               Complete
                             </button>
-                          )}
-                          {tx.status !== 'FAILED' && (
                             <button
+                              type="button"
                               onClick={() => updateStatus(tx.id, 'FAILED')}
                               className="rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100"
                             >
-                              Refund / Fail
+                              Fail &amp; Restore
                             </button>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-slate-400">—</span>
-                      )}
-                    </td>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-slate-400">
+                            Finalized
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -196,5 +449,21 @@ export function TransactionsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export function TransactionsPage({
+  lang = 'en',
+  permissions = [],
+}: {
+  lang?: Lang;
+  permissions?: StaffPermission[];
+}) {
+  return (
+    <TransactionsLedgerView
+      mode="FARE"
+      lang={lang}
+      permissions={permissions}
+    />
   );
 }

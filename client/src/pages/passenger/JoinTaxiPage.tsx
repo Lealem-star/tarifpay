@@ -1,7 +1,6 @@
 import { QrCode, Search } from 'lucide-react';
 import { FormEvent, Suspense, lazy, useState } from 'react';
 import { LOGO_SRC, tr } from '../../lib/api';
-import { scanDriverQr } from '../../lib/telebirrBridge';
 import type { Lang } from '../../types';
 
 const QrScannerModal = lazy(() =>
@@ -30,16 +29,8 @@ export function JoinTaxiPage({
     await onJoinDriver(code.trim());
   }
 
-  async function handleScan() {
-    const res = await scanDriverQr();
-    if (res.code) {
-      setCode(res.code);
-      await onJoinDriver(res.code);
-      return;
-    }
-    if (!res.supported) {
-      setScannerOpen(true);
-    }
+  function handleScan() {
+    setScannerOpen(true);
   }
 
   return (

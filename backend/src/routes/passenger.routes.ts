@@ -1,3 +1,4 @@
+import { OtpPurpose, UserType } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -5,7 +6,17 @@ import { requirePassenger, signPassengerToken } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
 import { recordAuditLog } from '../services/auditLog.service';
+import {
+  assertLivePaymentsCommissionConfigured,
+  calculateCommissionBreakdown,
+  getCommissionConfigRecord,
+} from '../services/commission.service';
 import { emitDriverEvent } from '../services/driverEvents.service';
+import {
+  exposeDevOtp,
+  issueOtp,
+  verifyLatestOtp,
+} from '../services/otp.service';
 import {
   getSeatCountForCarModel,
   normalizePhone,
@@ -25,8 +36,13 @@ const passengerPhoneSchema = z
     message: 'Enter a valid phone number: 9 digits starting with 9 or 7.',
   });
 
-const passengerLoginSchema = z.object({
+const passengerRequestOtpSchema = z.object({
   phone: passengerPhoneSchema,
+});
+
+const passengerVerifyOtpSchema = z.object({
+  phone: passengerPhoneSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
 });
 
 const deleteAccountRequestSchema = z.object({
@@ -40,7 +56,7 @@ function cleanDriverCode(raw: string): string {
 
 const passengerPaySchema = z.object({
   driverCode: z.string().trim().min(4),
-  seatNumber: z.coerce.number().int().min(1).max(40).optional(),
+  seatNumber: z.coerce.number().int().min(1).max(60).optional(),
   amount: z.coerce.number().positive('Enter an amount above 0.').optional(),
   stopId: z.string().trim().optional(),
   reference: z.string().trim().max(64).optional(),
@@ -52,19 +68,20 @@ const nextStopSchema = z.object({
 });
 
 /**
- * Phone-only login for passengers who already registered during a previous fare payment.
+ * Step 1 of OTP login for passengers who want to access trip history / entries.
  */
 passengerRouter.post(
-  '/auth/login',
+  '/auth/request-otp',
   authRateLimiter,
   asyncHandler(async (req, res) => {
-    const input = passengerLoginSchema.parse(req.body);
+    const input = passengerRequestOtpSchema.parse(req.body);
     const webOpenId = `web_${input.phone}`;
 
     const passenger = await prisma.passenger.findFirst({
       where: {
-        OR: [{ phone: input.phone }, { telebirrOpenId: webOpenId }],
+        OR: [{ phone: input.phone }, { externalId: webOpenId }],
       },
+      select: { id: true },
     });
 
     if (!passenger) {
@@ -74,12 +91,62 @@ passengerRouter.post(
       );
     }
 
+    const storagePhone = `p:${input.phone}`;
+    const otp = await issueOtp(
+      input.phone,
+      OtpPurpose.PASSENGER_LOGIN,
+      storagePhone,
+    );
+
+    recordAuditLog({
+      actorType: 'PASSENGER',
+      actorId: passenger.id,
+      action: 'PASSENGER_HISTORY_OTP_REQUESTED',
+      status: 'SUCCESS',
+      req,
+    });
+
+    res.json({
+      ok: true,
+      phone: input.phone,
+      message: 'Verification code sent to your phone.',
+      ...(exposeDevOtp ? { devOtp: otp } : {}),
+    });
+  }),
+);
+
+/**
+ * Step 2 of OTP login: verifies the 6-digit SMS code and issues a passenger JWT.
+ */
+passengerRouter.post(
+  '/auth/verify-otp',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    const input = passengerVerifyOtpSchema.parse(req.body);
+    const webOpenId = `web_${input.phone}`;
+
+    const passenger = await prisma.passenger.findFirst({
+      where: {
+        OR: [{ phone: input.phone }, { externalId: webOpenId }],
+      },
+    });
+
+    if (!passenger) {
+      throw new HttpError(404, 'Passenger account not found.');
+    }
+
+    await verifyLatestOtp(
+      `p:${input.phone}`,
+      OtpPurpose.PASSENGER_LOGIN,
+      input.code,
+    );
+
     const token = signPassengerToken(passenger.id);
 
     recordAuditLog({
       actorType: 'PASSENGER',
       actorId: passenger.id,
-      action: 'PASSENGER_PHONE_LOGIN',
+      action: 'PASSENGER_OTP_LOGIN',
       status: 'SUCCESS',
       req,
     });
@@ -88,6 +155,7 @@ passengerRouter.post(
       token,
       passenger: {
         id: passenger.id,
+        userType: UserType.PASSENGER,
         fullName: passenger.fullName,
         phone: passenger.phone,
         coinsBalance: passenger.coinsBalance,
@@ -114,7 +182,7 @@ passengerRouter.post(
       }),
       prisma.passenger.findFirst({
         where: {
-          OR: [{ phone: input.phone }, { telebirrOpenId: `web_${input.phone}` }],
+          OR: [{ phone: input.phone }, { externalId: `web_${input.phone}` }],
         },
         select: { id: true },
       }),
@@ -147,7 +215,7 @@ passengerRouter.post(
 );
 
 /**
- * Lookup driver, active route, and live seat occupancy for the Telebirr Mini App.
+ * Lookup driver, active route, and live seat occupancy for the Passenger Web App.
  */
 passengerRouter.get(
   '/driver/:code',
@@ -160,6 +228,7 @@ passengerRouter.get(
         driverCode: true,
         fullName: true,
         carModel: true,
+        seatCount: true,
         plateNumber: true,
         paymentMode: true,
         isVerified: true,
@@ -206,7 +275,9 @@ passengerRouter.get(
         carModel: driver.carModel,
         plateNumber: driver.plateNumber,
         paymentMode: driver.paymentMode,
-        seatCount: activeTrip?.seatCount ?? getSeatCountForCarModel(driver.carModel),
+        seatCount:
+          activeTrip?.seatCount ??
+          getSeatCountForCarModel(driver.carModel, driver.seatCount),
       },
       activeRoute: resolvedRoute ? serializeRoute(resolvedRoute) : null,
       activeTrip: activeTrip ? serializeTrip(activeTrip) : null,
@@ -215,7 +286,7 @@ passengerRouter.get(
 );
 
 /**
- * Records a passenger fare payment initiated via Telebirr Mini App scan/seat selection.
+ * Records a passenger fare payment initiated via QR scan/seat selection.
  */
 passengerRouter.post(
   '/pay',
@@ -223,12 +294,14 @@ passengerRouter.post(
     const input = passengerPaySchema.parse(req.body);
     const driverCode = cleanDriverCode(input.driverCode);
 
+    await assertLivePaymentsCommissionConfigured();
+
     const result = await prisma.$transaction(
       async (tx) => {
         const driver = await tx.driver.findUnique({
           where: { driverCode },
         });
-        if (!driver || !driver.isVerified) {
+        if (!driver || !driver.isVerified || driver.isSuspended) {
           throw new HttpError(404, 'Driver not found or not verified.');
         }
 
@@ -278,12 +351,18 @@ passengerRouter.post(
           }
         }
 
+        const commissionConfig = await getCommissionConfigRecord(tx);
+        const breakdown = calculateCommissionBreakdown(
+          fareAmount,
+          commissionConfig,
+        );
+
         const [updatedTrip, transaction, updatedDriver] = await Promise.all([
           tx.trip.update({
             where: { id: active.id },
             data: {
               seatsJson: JSON.stringify(seats),
-              totalPaid: { increment: fareAmount },
+              totalPaid: { increment: breakdown.grossAmount },
               ridersCount: { increment: 1 },
             },
           }),
@@ -293,7 +372,14 @@ passengerRouter.post(
               tripId: active.id,
               type: 'FARE',
               status: 'COMPLETED',
-              amount: fareAmount,
+              amount: breakdown.driverNet,
+              grossAmount: breakdown.grossAmount,
+              commissionAmount: breakdown.commissionAmount,
+              addispayShareAmount: breakdown.addispayShareAmount,
+              tarifpayShareAmount: breakdown.tarifpayShareAmount,
+              commissionPercentApplied: breakdown.commissionPercentApplied,
+              addispaySharePercentApplied: breakdown.addispaySharePercentApplied,
+              tarifpaySharePercentApplied: breakdown.tarifpaySharePercentApplied,
               seatNumber: input.seatNumber ?? null,
               reference: input.reference ?? null,
             },
@@ -301,14 +387,19 @@ passengerRouter.post(
           tx.driver.update({
             where: { id: driver.id },
             data: {
-              balance: { increment: fareAmount },
-              totalIncome: { increment: fareAmount },
+              balance: { increment: breakdown.driverNet },
+              totalIncome: { increment: breakdown.driverNet },
               totalPassengers: { increment: 1 },
             },
           }),
         ]);
 
-        return { updatedTrip, transaction, updatedDriver, fareAmount };
+        return {
+          updatedTrip,
+          transaction,
+          updatedDriver,
+          fareAmount: Number(breakdown.driverNet),
+        };
       },
       { maxWait: 15000, timeout: 20000 },
     );
@@ -329,13 +420,13 @@ passengerRouter.post(
       ok: true,
       activeTrip: serializedTrip,
       transaction: serializedTx,
-      coinsEarned: 10,
+      coinsEarned: 0,
     });
   }),
 );
 
 /**
- * Passenger next-stop request ("ጫፍ ወራጅ አለ") from Telebirr Mini App.
+ * Passenger next-stop request ("ጫፍ ወራጅ አለ") from Passenger Web App.
  */
 passengerRouter.post(
   '/next-stop',

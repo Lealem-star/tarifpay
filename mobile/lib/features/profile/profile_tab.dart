@@ -271,7 +271,10 @@ class ProfileTab extends StatelessWidget {
     final plateCtrl = TextEditingController(text: driver.plateNumber);
     var carModel = kCarModels.contains(driver.carModel)
         ? driver.carModel
-        : kCarModels.first;
+        : canonicalCarModel(driver.carModel);
+    final seatCountCtrl = TextEditingController(
+      text: driver.seatCount.toString(),
+    );
     final t = controller.tr;
 
     await showModalBottomSheet<void>(
@@ -289,79 +292,104 @@ class ProfileTab extends StatelessWidget {
             18,
             20 + MediaQuery.of(ctx).viewInsets.bottom,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                t('Edit Profile'),
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(labelText: t('Full Name')),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                enabled: false,
-                controller: TextEditingController(text: '251${driver.phone}'),
-                decoration: InputDecoration(labelText: t('Phone Number')),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: carModel,
-                decoration: const InputDecoration(labelText: 'Car Model'),
-                items: kCarModels
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setSheet(() => carModel = v);
-                },
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: plateCtrl,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(labelText: 'Plate Number'),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  t('Edit Profile'),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: InputDecoration(labelText: t('Full Name')),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  enabled: false,
+                  controller: TextEditingController(text: '251${driver.phone}'),
+                  decoration: InputDecoration(labelText: t('Phone Number')),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: carModel,
+                  decoration: const InputDecoration(labelText: 'Car Model'),
+                  items: kCarModels
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setSheet(() {
+                        carModel = v;
+                        seatCountCtrl.text = seatCountForCarModel(v).toString();
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: seatCountCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 2,
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    labelText: 'Number of Seats',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: plateCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(labelText: 'Plate Number'),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        child: Text(t('Cancel')),
                       ),
-                      child: Text(t('Cancel')),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () async {
-                        final name = nameCtrl.text.trim();
-                        final plate = plateCtrl.text.trim();
-                        if (name.length < 2 || plate.length < 3) {
-                          controller.showToast(
-                            'Enter your name and plate number.',
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () async {
+                          final name = nameCtrl.text.trim();
+                          final plate = plateCtrl.text.trim();
+                          final seatCount = int.tryParse(seatCountCtrl.text.trim());
+                          if (name.length < 2 || plate.length < 3) {
+                            controller.showToast(
+                              'Enter your name and plate number.',
+                            );
+                            return;
+                          }
+                          if (seatCount == null || seatCount < 1 || seatCount > 60) {
+                            controller.showToast(
+                              'Enter number of passenger seats (1–60).',
+                            );
+                            return;
+                          }
+                          final ok = await controller.updateProfile(
+                            fullName: name,
+                            carModel: carModel,
+                            seatCount: seatCount,
+                            plateNumber: plate,
                           );
-                          return;
-                        }
-                        final ok = await controller.updateProfile(
-                          fullName: name,
-                          carModel: carModel,
-                          plateNumber: plate,
-                        );
-                        if (ok && ctx.mounted) Navigator.of(ctx).pop();
-                      },
-                      child: Text(t('Save')),
+                          if (ok && ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                        child: Text(t('Save')),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -651,7 +679,7 @@ class ProfileTab extends StatelessWidget {
                     ),
                     _DriverSubCell(
                       label: 'Car Model',
-                      value: driver.carModel,
+                      value: '${driver.carModel} (${driver.seatCount})',
                       withDivider: true,
                     ),
                     _DriverSubCell(
