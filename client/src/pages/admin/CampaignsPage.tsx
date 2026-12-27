@@ -13,6 +13,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { CampaignBannersManager } from '../../components/admin/CampaignBannersManager';
 import { EthiopianDatePicker } from '../../components/admin/EthiopianDatePicker';
 import { adminApiRequest, formatAddisDate } from '../../lib/api';
 import {
@@ -29,7 +30,7 @@ import type {
   StaffPermission,
 } from '../../types';
 
-type SubTab = 'campaigns' | 'entries' | 'draws' | 'reports';
+type SubTab = 'campaigns' | 'banners' | 'entries' | 'draws' | 'reports';
 
 interface CampaignReportResponse {
   campaign: AdminCampaignItem;
@@ -420,6 +421,7 @@ export function CampaignsPage({
           {(
             [
               ['campaigns', 'Campaigns', true],
+              ['banners', 'Landing Banners', canPrepare || canViewReports],
               ['entries', 'Entries', true],
               ['draws', 'Draws & Winners', canDraw || canApprove],
               ['reports', 'Reports & Audit', canViewReports],
@@ -1054,6 +1056,15 @@ export function CampaignsPage({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Subtab 5: Landing Banners (Configurable by Operational Officer & System Admin) */}
+      {subTab === 'banners' && (
+        <CampaignBannersManager
+          lang={lang}
+          canManage={canPrepare}
+          onNotify={notify}
+        />
       )}
 
       {/* Create / Edit Campaign Modal */}

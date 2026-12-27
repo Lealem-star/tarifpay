@@ -766,3 +766,30 @@ export interface AdminCampaignEntryItem {
     carModel: string;
   } | null;
 }
+
+export type BannerDisplayMode = 'ALWAYS' | 'SCHEDULED';
+export type BannerButtonAction = 'NONE' | 'SCROLL_REWARDS' | 'JOIN_RIDE' | 'SCROLL_DRIVERS';
+
+export interface PublicBannerItem {
+  id: string;
+  titleEn: string;
+  titleAm: string;
+  buttonLabelEn: string | null;
+  buttonLabelAm: string | null;
+  buttonAction: BannerButtonAction;
+  imageDataUrl: string;
+  displayMode: BannerDisplayMode;
+  durationSeconds: number;
+  sortOrder: number;
+}
+
+export interface AdminCampaignBannerItem extends PublicBannerItem {
+  startAt: string | null;
+  endAt: string | null;
+  isActive: boolean;
+  runtimeStatus: 'LIVE' | 'SCHEDULED' | 'EXPIRED' | 'PAUSED';
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

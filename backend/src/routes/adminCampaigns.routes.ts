@@ -1,4 +1,6 @@
 import {
+  BannerButtonAction,
+  BannerDisplayMode,
   CampaignAwardStatus,
   CampaignEntryStatus,
   CampaignParticipantType,
@@ -11,6 +13,7 @@ import { maskPhoneForRole } from '../auth/permissions';
 import { prisma } from '../lib/prisma';
 import { requirePermission, requireStaff } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
+import { recordAuditLog } from '../services/auditLog.service';
 import {
   calculateCampaignDurationDays,
   recordCampaignAuditInTx,
@@ -152,6 +155,264 @@ function serializeCampaign(c: {
     updatedAt: c.updatedAt.toISOString(),
   };
 }
+
+function isValidBannerImage(val: string): boolean {
+  if (val.startsWith('/images/')) return !val.includes('..');
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val);
+}
+
+const bannerInputSchema = z.object({
+  titleEn: z.string().trim().min(2).max(200),
+  titleAm: z.string().trim().min(2).max(200),
+  buttonLabelEn: z.string().trim().max(60).optional().nullable(),
+  buttonLabelAm: z.string().trim().max(60).optional().nullable(),
+  buttonAction: z.nativeEnum(BannerButtonAction).default('NONE'),
+  imageDataUrl: z
+    .string()
+    .trim()
+    .min(10)
+    .max(1_800_000, 'Banner image must be under 1.3 MB after compression.')
+    .refine(isValidBannerImage, 'Upload a valid PNG, JPEG, or WebP image.'),
+  displayMode: z.nativeEnum(BannerDisplayMode).default('ALWAYS'),
+  startAt: z.string().datetime().optional().nullable(),
+  endAt: z.string().datetime().optional().nullable(),
+  durationSeconds: z.coerce.number().int().min(2).max(60).default(5),
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  isActive: z.boolean().default(true),
+});
+
+const bannerUpdateSchema = bannerInputSchema.partial();
+
+function computeBannerRuntimeStatus(
+  banner: {
+    isActive: boolean;
+    displayMode: BannerDisplayMode;
+    startAt: Date | null;
+    endAt: Date | null;
+  },
+  now = new Date(),
+): 'LIVE' | 'SCHEDULED' | 'EXPIRED' | 'PAUSED' {
+  if (!banner.isActive) return 'PAUSED';
+  if (banner.displayMode === 'ALWAYS') return 'LIVE';
+  if (banner.startAt && banner.startAt > now) return 'SCHEDULED';
+  if (banner.endAt && banner.endAt <= now) return 'EXPIRED';
+  return 'LIVE';
+}
+
+function serializeBanner(b: {
+  id: string;
+  titleEn: string;
+  titleAm: string;
+  buttonLabelEn: string | null;
+  buttonLabelAm: string | null;
+  buttonAction: BannerButtonAction;
+  imageDataUrl: string;
+  displayMode: BannerDisplayMode;
+  startAt: Date | null;
+  endAt: Date | null;
+  durationSeconds: number;
+  sortOrder: number;
+  isActive: boolean;
+  createdBy: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: b.id,
+    titleEn: b.titleEn,
+    titleAm: b.titleAm,
+    buttonLabelEn: b.buttonLabelEn,
+    buttonLabelAm: b.buttonLabelAm,
+    buttonAction: b.buttonAction,
+    imageDataUrl: b.imageDataUrl,
+    displayMode: b.displayMode,
+    startAt: b.startAt ? b.startAt.toISOString() : null,
+    endAt: b.endAt ? b.endAt.toISOString() : null,
+    durationSeconds: b.durationSeconds,
+    sortOrder: b.sortOrder,
+    isActive: b.isActive,
+    runtimeStatus: computeBannerRuntimeStatus(b),
+    createdBy: b.createdBy,
+    updatedBy: b.updatedBy,
+    createdAt: b.createdAt.toISOString(),
+    updatedAt: b.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Operations / Super Admin: List all configurable landing banners.
+ */
+adminCampaignsRouter.get(
+  '/banners',
+  requirePermission('CAMPAIGNS_VIEW'),
+  asyncHandler(async (_req, res) => {
+    const banners = await prisma.campaignBanner.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+    });
+    res.json({ banners: banners.map(serializeBanner) });
+  }),
+);
+
+/**
+ * Operational Officer / Super Admin: Create and upload a landing banner.
+ */
+adminCampaignsRouter.post(
+  '/banners',
+  requirePermission('CAMPAIGNS_PREPARE'),
+  asyncHandler(async (req, res) => {
+    const parsed = bannerInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new HttpError(400, 'Invalid banner configuration.');
+    }
+    const input = parsed.data;
+    const startAt = input.displayMode === 'SCHEDULED' && input.startAt ? new Date(input.startAt) : null;
+    const endAt = input.displayMode === 'SCHEDULED' && input.endAt ? new Date(input.endAt) : null;
+    if (input.displayMode === 'SCHEDULED' && !startAt) {
+      throw new HttpError(400, 'Start time is required when using Scheduled timing mode.');
+    }
+    if (startAt && endAt && endAt <= startAt) {
+      throw new HttpError(400, 'End time must be after start time.');
+    }
+
+    const created = await prisma.campaignBanner.create({
+      data: {
+        titleEn: input.titleEn,
+        titleAm: input.titleAm,
+        buttonLabelEn: input.buttonLabelEn || null,
+        buttonLabelAm: input.buttonLabelAm || null,
+        buttonAction: input.buttonAction,
+        imageDataUrl: input.imageDataUrl,
+        displayMode: input.displayMode,
+        startAt,
+        endAt,
+        durationSeconds: input.durationSeconds,
+        sortOrder: input.sortOrder,
+        isActive: input.isActive,
+        createdBy: req.adminEmail ?? 'staff@tarifpay',
+      },
+    });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminId,
+      action: 'BANNER_CREATED',
+      status: 'SUCCESS',
+      req,
+      details: `Banner ${created.id} (${created.displayMode})`,
+    });
+
+    res.status(201).json({ banner: serializeBanner(created) });
+  }),
+);
+
+/**
+ * Operational Officer / Super Admin: Edit banner image, text, action, active state, or schedule/duration.
+ */
+adminCampaignsRouter.patch(
+  '/banners/:id',
+  requirePermission('CAMPAIGNS_PREPARE'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    const existing = await prisma.campaignBanner.findUnique({ where: { id } });
+    if (!existing) {
+      throw new HttpError(404, 'Banner not found.');
+    }
+
+    const parsed = bannerUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new HttpError(400, 'Invalid banner update.');
+    }
+    const input = parsed.data;
+    const nextMode = input.displayMode ?? existing.displayMode;
+    const nextStartAt =
+      nextMode === 'ALWAYS'
+        ? null
+        : input.startAt !== undefined
+          ? input.startAt
+            ? new Date(input.startAt)
+            : null
+          : existing.startAt;
+    const nextEndAt =
+      nextMode === 'ALWAYS'
+        ? null
+        : input.endAt !== undefined
+          ? input.endAt
+            ? new Date(input.endAt)
+            : null
+          : existing.endAt;
+
+    if (nextMode === 'SCHEDULED' && !nextStartAt) {
+      throw new HttpError(400, 'Start time is required when using Scheduled timing mode.');
+    }
+    if (nextStartAt && nextEndAt && nextEndAt <= nextStartAt) {
+      throw new HttpError(400, 'End time must be after start time.');
+    }
+
+    const updated = await prisma.campaignBanner.update({
+      where: { id },
+      data: {
+        ...(input.titleEn !== undefined ? { titleEn: input.titleEn } : {}),
+        ...(input.titleAm !== undefined ? { titleAm: input.titleAm } : {}),
+        ...(input.buttonLabelEn !== undefined
+          ? { buttonLabelEn: input.buttonLabelEn || null }
+          : {}),
+        ...(input.buttonLabelAm !== undefined
+          ? { buttonLabelAm: input.buttonLabelAm || null }
+          : {}),
+        ...(input.buttonAction !== undefined ? { buttonAction: input.buttonAction } : {}),
+        ...(input.imageDataUrl !== undefined ? { imageDataUrl: input.imageDataUrl } : {}),
+        ...(input.displayMode !== undefined ? { displayMode: input.displayMode } : {}),
+        startAt: nextStartAt,
+        endAt: nextEndAt,
+        ...(input.durationSeconds !== undefined
+          ? { durationSeconds: input.durationSeconds }
+          : {}),
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        updatedBy: req.adminEmail ?? 'staff@tarifpay',
+      },
+    });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminId,
+      action: 'BANNER_UPDATED',
+      status: 'SUCCESS',
+      req,
+      details: `Banner ${updated.id} (${updated.displayMode}, active=${updated.isActive})`,
+    });
+
+    res.json({ banner: serializeBanner(updated) });
+  }),
+);
+
+/**
+ * Operational Officer / Super Admin: Delete a banner.
+ */
+adminCampaignsRouter.delete(
+  '/banners/:id',
+  requirePermission('CAMPAIGNS_PREPARE'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    const existing = await prisma.campaignBanner.findUnique({ where: { id } });
+    if (!existing) {
+      throw new HttpError(404, 'Banner not found.');
+    }
+    await prisma.campaignBanner.delete({ where: { id } });
+
+    recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminId,
+      action: 'BANNER_DELETED',
+      status: 'SUCCESS',
+      req,
+      details: `Deleted banner ${id}`,
+    });
+
+    res.json({ ok: true });
+  }),
+);
 
 /**
  * Campaign Overview & Monitoring metrics.

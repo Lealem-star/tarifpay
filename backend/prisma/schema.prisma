@@ -616,3 +616,37 @@ model RefundRequest {
   @@index([paymentOrderId])
   @@index([driverId, status])
 }
+
+enum BannerDisplayMode {
+  ALWAYS
+  SCHEDULED
+}
+
+enum BannerButtonAction {
+  NONE
+  SCROLL_REWARDS
+  JOIN_RIDE
+  SCROLL_DRIVERS
+}
+
+model CampaignBanner {
+  id              String             @id @default(cuid())
+  titleEn         String             @db.VarChar(200)
+  titleAm         String             @db.VarChar(200)
+  buttonLabelEn   String?            @db.VarChar(60)
+  buttonLabelAm   String?            @db.VarChar(60)
+  buttonAction    BannerButtonAction @default(NONE)
+  imageDataUrl    String             @db.LongText
+  displayMode     BannerDisplayMode  @default(ALWAYS)
+  startAt         DateTime?
+  endAt           DateTime?
+  durationSeconds Int                @default(5)
+  sortOrder       Int                @default(0)
+  isActive        Boolean            @default(true)
+  createdBy       String             @db.VarChar(120)
+  updatedBy       String?            @db.VarChar(120)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([isActive, displayMode, sortOrder])
+}

@@ -5,16 +5,20 @@ import {
   CarFront,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Landmark,
   MapPin,
   Menu,
+  Pause,
+  Play,
   ShieldCheck,
   User,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import type { Lang } from '../types';
+import type { Lang, PublicBannerItem } from '../types';
 
 export interface LandingPageProps {
   lang: Lang;
@@ -67,9 +71,9 @@ const ASSETS = {
   badgeRewards: `${BASE}images/badge-exciting-rewards.png`,
   badgePartners: `${BASE}images/badge-trusted-partners.png`,
   badgeFaq: `${BASE}images/badge-faq.png`,
-  step1: `${BASE}images/step1-scan-qr-hand.jpg`,
-  step2: `${BASE}images/step2-payment-phone.jpeg`,
-  step3: `${BASE}images/step3-confirmation.jpeg`,
+  step1: `${BASE}images/step1-scan-qr-hand.png`,
+  step2: `${BASE}images/step2-payment-phone.png`,
+  step3: `${BASE}images/step3-confirmation.png`,
   rewardsTrophy: `${BASE}images/rewards-trophy.jpg`,
   rewardsCars: `${BASE}images/rewards-cars-banner.jpg`,
   passengerPhoto: `${BASE}images/passenger-card-photo.jpg`,
@@ -77,6 +81,69 @@ const ASSETS = {
   tanaBanner: `${BASE}images/bahir-dar-tana-hero.jpg`,
   enqopaLogo: `${BASE}images/enqopa_logo.png`,
 };
+
+interface BannerSlide {
+  id: string;
+  image: string;
+  textEn: string;
+  textAm: string;
+  buttonEn: string | null;
+  buttonAm: string | null;
+  action: 'rewards' | 'join' | 'drivers' | 'none';
+  durationSeconds: number;
+}
+
+const BANNER_SLIDES: BannerSlide[] = [
+  {
+    id: 'rewards',
+    image: `${BASE}images/banner-rewards.jpg`,
+    textEn: 'Pay, Win a Car! Campaign coming soon, subject to approval.',
+    textAm: 'ይክፈሉ፣ መኪና ያሸንፉ! ዘመቻው በቅርቡ ይጀመራል (በፍቃድ ላይ የተመሰረተ)።',
+    buttonEn: 'See rules',
+    buttonAm: 'ደንቦችን ይመልከቱ',
+    action: 'rewards',
+    durationSeconds: 5,
+  },
+  {
+    id: 'passengers',
+    image: `${BASE}images/banner-passengers.jpg`,
+    textEn: 'Scan, pay, ride. No app download needed.',
+    textAm: 'ስካን ያድርጉ፣ ይክፈሉ፣ ይጓዙ። ምንም መተግበሪያ ማውረድ አያስፈልግም።',
+    buttonEn: 'Join a Ride',
+    buttonAm: 'ጉዞ ይቀላቀሉ',
+    action: 'join',
+    durationSeconds: 5,
+  },
+  {
+    id: 'drivers',
+    image: `${BASE}images/banner-drivers.jpg`,
+    textEn: 'Drivers, get instant payment confirmation.',
+    textAm: 'አሽከርካሪዎች፣ የክፍያ ማረጋገጫ ወዲያውኑ ያግኙ።',
+    buttonEn: 'Learn More',
+    buttonAm: 'ተጨማሪ እወቅ',
+    action: 'drivers',
+    durationSeconds: 5,
+  },
+];
+
+function mapApiBannerToSlide(b: PublicBannerItem): BannerSlide {
+  const actionMap: Record<PublicBannerItem['buttonAction'], BannerSlide['action']> = {
+    NONE: 'none',
+    SCROLL_REWARDS: 'rewards',
+    JOIN_RIDE: 'join',
+    SCROLL_DRIVERS: 'drivers',
+  };
+  return {
+    id: b.id,
+    image: b.imageDataUrl,
+    textEn: b.titleEn,
+    textAm: b.titleAm,
+    buttonEn: b.buttonLabelEn,
+    buttonAm: b.buttonLabelAm,
+    action: actionMap[b.buttonAction] ?? 'none',
+    durationSeconds: Math.min(60, Math.max(2, b.durationSeconds || 5)),
+  };
+}
 
 const FAQ_ITEMS: FaqItem[] = [
   {
@@ -195,19 +262,19 @@ function SectionHeading({
 }) {
   return (
     <div className="text-center">
-      <div className="mx-auto flex max-w-2xl items-center justify-center gap-4 px-2">
+      <div className="mx-auto flex max-w-2xl items-center justify-center gap-3 sm:gap-4 px-2">
         <span
           aria-hidden="true"
-          className="h-[1.5px] flex-1 max-w-[140px] bg-gradient-to-r from-transparent to-[#F59E0B]/80"
+          className="h-[1.5px] min-w-[20px] flex-1 max-w-[140px] bg-gradient-to-r from-transparent to-[#F59E0B]/80"
         />
-        <h2 className="font-display text-2xl font-extrabold tracking-tight text-[#0B2239] sm:text-3xl">
+        <h2 className="font-display text-xl sm:text-3xl font-extrabold tracking-tight text-[#0B2239]">
           {titleEn}
           {accentEn ? <span className="text-[#F59E0B]">{accentEn}</span> : null}
           {titleAfterEn}
         </h2>
         <span
           aria-hidden="true"
-          className="h-[1.5px] flex-1 max-w-[140px] bg-gradient-to-l from-transparent to-[#F59E0B]/80"
+          className="h-[1.5px] min-w-[20px] flex-1 max-w-[140px] bg-gradient-to-l from-transparent to-[#F59E0B]/80"
         />
       </div>
       <p className="mt-1.5 text-sm font-bold text-[#0B2239]/85 sm:text-base">
@@ -237,6 +304,95 @@ export function LandingPage({
   const cardsReveal = useRevealOnce<HTMLElement>();
   const partnersReveal = useRevealOnce<HTMLElement>();
   const bottomReveal = useRevealOnce<HTMLElement>();
+
+  const [loadedSlideIds, setLoadedSlideIds] = useState<string[]>([]);
+  const [apiBanners, setApiBanners] = useState<BannerSlide[] | null>(null);
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [isBannerPaused, setIsBannerPaused] = useState(false);
+  const [isBannerHovered, setIsBannerHovered] = useState(false);
+  const [isBannerFocused, setIsBannerFocused] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState<boolean>(() => prefersReducedMotion());
+  const bannerTouchStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setReduceMotion(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ banners: PublicBannerItem[] }>('/campaigns/banners')
+      .then((res) => {
+        if (!active) return;
+        const mapped = Array.isArray(res?.banners)
+          ? res.banners.map(mapApiBannerToSlide)
+          : [];
+        setApiBanners(mapped);
+      })
+      .catch(() => {
+        if (active) setApiBanners([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const sourceSlides =
+    apiBanners && apiBanners.length > 0 ? apiBanners : BANNER_SLIDES;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    setLoadedSlideIds([]);
+    sourceSlides.forEach((slide) => {
+      const img = new Image();
+      img.onload = () => {
+        if (!active) return;
+        setLoadedSlideIds((prev) => (prev.includes(slide.id) ? prev : [...prev, slide.id]));
+      };
+      img.onerror = () => {
+        if (!active) return;
+        setLoadedSlideIds((prev) => prev.filter((id) => id !== slide.id));
+      };
+      img.src = slide.image;
+    });
+    return () => {
+      active = false;
+    };
+  }, [sourceSlides]);
+
+  const visibleSlides = sourceSlides.filter((s) => loadedSlideIds.includes(s.id));
+  const safeSlideIdx = visibleSlides.length > 0 ? activeSlideIdx % visibleSlides.length : 0;
+  const activeSlideDurationMs =
+    (visibleSlides[safeSlideIdx]?.durationSeconds ?? 5) * 1000;
+
+  useEffect(() => {
+    if (
+      visibleSlides.length <= 1 ||
+      isBannerPaused ||
+      isBannerHovered ||
+      isBannerFocused ||
+      reduceMotion
+    ) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setActiveSlideIdx((prev) => (prev + 1) % visibleSlides.length);
+    }, activeSlideDurationMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    safeSlideIdx,
+    activeSlideDurationMs,
+    visibleSlides.length,
+    isBannerPaused,
+    isBannerHovered,
+    isBannerFocused,
+    reduceMotion,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -429,8 +585,173 @@ export function LandingPage({
         }
       `}</style>
 
-      {/* Sticky Deep Navy Header */}
-      <header className="sticky top-0 z-50 w-full bg-[#0B2239]">
+      {/* TOP CAMPAIGN BANNER SLIDER (compact bar above navbar; renders only loaded slides) */}
+      {visibleSlides.length > 0 && (
+        <section
+          aria-roledescription="carousel"
+          aria-label={isAm ? 'የዘመቻ ማስታወቂያዎች' : 'Campaign highlights'}
+          onMouseEnter={() => setIsBannerHovered(true)}
+          onMouseLeave={() => setIsBannerHovered(false)}
+          onFocusCapture={() => setIsBannerFocused(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsBannerFocused(false);
+            }
+          }}
+          onTouchStart={(e) => {
+            bannerTouchStartX.current = e.touches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const startX = bannerTouchStartX.current;
+            const endX = e.changedTouches[0]?.clientX;
+            bannerTouchStartX.current = null;
+            if (startX === null || endX === undefined || visibleSlides.length <= 1) return;
+            const deltaX = endX - startX;
+            if (Math.abs(deltaX) < 40) return;
+            setActiveSlideIdx((prev) =>
+              deltaX < 0
+                ? (prev + 1) % visibleSlides.length
+                : (prev - 1 + visibleSlides.length) % visibleSlides.length,
+            );
+          }}
+          className="relative w-full h-[108px] sm:h-[84px] md:h-[88px] overflow-hidden bg-[#07182B] text-white border-b border-white/10 touch-pan-y select-none"
+        >
+          {visibleSlides.map((slide, idx) => {
+            const isCurrent = idx === safeSlideIdx;
+            const handleSlideAction = () => {
+              if (slide.action === 'rewards') scrollToSection('rewards');
+              else if (slide.action === 'join') onOpenApp();
+              else scrollToSection('drivers-passengers');
+            };
+            return (
+              <div
+                key={slide.id}
+                aria-hidden={!isCurrent}
+                className={`absolute inset-0 ${
+                  reduceMotion ? '' : 'transition-opacity duration-700 ease-out'
+                } ${
+                  isCurrent ? 'opacity-100 z-10 pointer-events-auto' : 'opacity-0 z-0 pointer-events-none'
+                }`}
+              >
+                <div className="relative mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-10 sm:px-14">
+                  {/* Left: Real HTML Headline & Action Button */}
+                  <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0 flex-1 pr-2">
+                    <h2 className="font-display text-xs sm:text-sm md:text-base font-extrabold leading-snug text-white line-clamp-2 sm:line-clamp-1">
+                      {isAm ? slide.textAm : slide.textEn}
+                    </h2>
+                    {slide.action !== 'none' && (slide.buttonEn || slide.buttonAm) && (
+                      <button
+                        type="button"
+                        tabIndex={isCurrent ? 0 : -1}
+                        onClick={handleSlideAction}
+                        className="tp-hover-btn inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-[#F59E0B] px-3.5 py-1.5 text-[11px] sm:text-xs font-extrabold text-[#0B2239] shadow-sm hover:bg-[#fbbf24]"
+                      >
+                        <span>
+                          {isAm
+                            ? slide.buttonAm || slide.buttonEn
+                            : slide.buttonEn || slide.buttonAm}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Right: Compact Blended Banner Visual (not overly wide/tall) */}
+                  <div className="relative h-full w-28 sm:w-48 md:w-64 shrink-0 overflow-hidden">
+                    <img
+                      src={slide.image}
+                      alt={isAm ? slide.textAm : slide.textEn}
+                      onError={() =>
+                        setLoadedSlideIds((prev) => prev.filter((id) => id !== slide.id))
+                      }
+                      style={{
+                        maskImage:
+                          'linear-gradient(to right, transparent 0%, #000 24%, #000 84%, transparent 100%)',
+                        WebkitMaskImage:
+                          'linear-gradient(to right, transparent 0%, #000 24%, #000 84%, transparent 100%)',
+                      }}
+                      className="h-full w-full object-cover object-center"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {visibleSlides.length > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label={isAm ? 'ቀዳሚ ስላይድ' : 'Previous slide'}
+                onClick={() =>
+                  setActiveSlideIdx(
+                    (prev) => (prev - 1 + visibleSlides.length) % visibleSlides.length,
+                  )
+                }
+                className="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2239]/80 text-white transition hover:bg-[#F59E0B] hover:text-[#0B2239]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                aria-label={isAm ? 'ቀጣይ ስላይድ' : 'Next slide'}
+                onClick={() =>
+                  setActiveSlideIdx((prev) => (prev + 1) % visibleSlides.length)
+                }
+                className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2239]/80 text-white transition hover:bg-[#F59E0B] hover:text-[#0B2239]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+
+              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full bg-[#0B2239]/85 px-2.5 py-0.5 backdrop-blur-xs">
+                <div className="flex items-center gap-1">
+                  {visibleSlides.map((slide, idx) => (
+                    <button
+                      key={slide.id}
+                      type="button"
+                      aria-label={`Slide ${idx + 1}`}
+                      aria-current={idx === safeSlideIdx ? 'true' : undefined}
+                      onClick={() => setActiveSlideIdx(idx)}
+                      className={`h-1.5 rounded-full transition-all ${
+                        idx === safeSlideIdx
+                          ? 'w-4 bg-[#F59E0B]'
+                          : 'w-1.5 bg-white/45 hover:bg-white/75'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                <span aria-hidden="true" className="h-2.5 w-px bg-white/25" />
+
+                <button
+                  type="button"
+                  onClick={() => setIsBannerPaused((p) => !p)}
+                  aria-label={
+                    isBannerPaused
+                      ? isAm
+                        ? 'ስላይዱን አስቀጥል'
+                        : 'Play slides'
+                      : isAm
+                        ? 'ስላይዱን አቁም'
+                        : 'Pause slides'
+                  }
+                  className="inline-flex items-center justify-center text-white/90 hover:text-[#F59E0B] transition"
+                >
+                  {isBannerPaused ? (
+                    <Play className="h-3 w-3" />
+                  ) : (
+                    <Pause className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Static Deep Navy Header */}
+      <header className="relative z-40 w-full bg-[#0B2239]">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
           <button
             type="button"
@@ -669,27 +990,26 @@ export function LandingPage({
       <section
         ref={featuresReveal.ref}
         aria-label="Highlights"
-        className={`tp-reveal relative z-30 mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 pt-6 pb-6 lg:pt-8 lg:pb-10 ${
-          featuresReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-        }`}
+        className={`tp-reveal relative z-30 mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 pt-6 pb-6 lg:pt-8 lg:pb-10 ${featuresReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+          }`}
       >
-        <div className="tp-hover-card rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-xl shadow-[#0B2239]/8 sm:px-8 sm:py-6">
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-5 lg:gap-0 lg:divide-x lg:divide-slate-200">
+        <div className="tp-hover-card rounded-2xl bg-white px-4 py-5 shadow-xl shadow-[#0B2239]/8 sm:px-8 sm:py-6">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 lg:gap-4">
             {trustBadges.map((item, idx) => (
               <div
                 key={item.titleEn}
                 style={{ transitionDelay: featuresReveal.visible ? `${idx * 100}ms` : '0ms' }}
-                className={`tp-reveal flex items-center justify-center lg:flex-col gap-3 lg:gap-2 text-left lg:text-center lg:px-4 ${
-                  featuresReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-                }`}
+                className={`tp-reveal flex flex-col items-center justify-start gap-2 text-center p-2 lg:px-3 ${
+                  idx === trustBadges.length - 1 ? 'col-span-2 sm:col-span-1' : ''
+                } ${featuresReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'}`}
               >
                 <img
                   src={item.img}
                   alt={item.titleEn}
-                  className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 object-contain"
+                  className="h-11 w-11 shrink-0 object-contain"
                   loading="lazy"
                 />
-                <div>
+                <div className="min-w-0">
                   <div className="font-display text-xs sm:text-[13px] font-extrabold text-[#0B2239] leading-[1.4]">
                     {isAm ? item.titleAm : item.titleEn}
                   </div>
@@ -707,9 +1027,8 @@ export function LandingPage({
       <section
         ref={howItWorksReveal.ref}
         id="how-it-works"
-        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
-          howItWorksReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-        }`}
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${howItWorksReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+          }`}
       >
         <SectionHeading
           titleEn={isAm ? '' : 'How '}
@@ -723,11 +1042,10 @@ export function LandingPage({
             <div
               key={step.num}
               style={{ transitionDelay: howItWorksReveal.visible ? `${idx * 100}ms` : '0ms' }}
-              className={`tp-reveal relative flex flex-col ${
-                howItWorksReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-              }`}
+              className={`tp-reveal relative flex flex-col ${howItWorksReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+                }`}
             >
-              <div className="tp-hover-card relative flex-1 rounded-2xl bg-[#EBF3FB] px-7 pt-9 pb-7 text-center border border-slate-200/70">
+              <div className="tp-hover-card relative flex-1 rounded-2xl bg-[#EBF3FB] px-7 pt-9 pb-7 text-center">
                 <div className="mx-auto -mt-13 mb-4 flex h-8 w-8 items-center justify-center rounded-full bg-[#F59E0B] font-display text-sm font-extrabold text-[#0B2239] shadow">
                   {step.num}
                 </div>
@@ -736,9 +1054,7 @@ export function LandingPage({
                   <img
                     src={step.img}
                     alt={step.titleEn}
-                    className={`h-24 w-24 object-contain ${
-                      step.blendMultiply ? 'mix-blend-multiply' : 'rounded-xl'
-                    }`}
+                    className="h-24 w-24 object-contain"
                     loading="lazy"
                   />
                 </div>
@@ -768,21 +1084,25 @@ export function LandingPage({
       <section
         ref={rewardsReveal.ref}
         id="rewards"
-        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
-          rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-        }`}
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+          }`}
       >
         <div className="tp-hover-card relative overflow-hidden rounded-2xl bg-[#0B2239] text-white shadow-lg">
           <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-            {/* Trophy slides in from left once */}
+            {/* Trophy slides in from left once (seamless radial edge fade into #0B2239) */}
             <div
-              className={`tp-reveal lg:col-span-2 flex items-center justify-center px-6 py-4 lg:py-3 ${
-                rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-left-hidden'
-              }`}
+              className={`tp-reveal lg:col-span-2 flex items-center justify-center px-6 py-4 lg:py-3 ${rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-left-hidden'
+                }`}
             >
               <img
                 src={ASSETS.rewardsTrophy}
                 alt="Campaign reward trophy"
+                style={{
+                  maskImage:
+                    'radial-gradient(ellipse 74% 78% at 50% 50%, #000 48%, transparent 95%)',
+                  WebkitMaskImage:
+                    'radial-gradient(ellipse 74% 78% at 50% 50%, #000 48%, transparent 95%)',
+                }}
                 className="h-32 sm:h-36 lg:h-40 w-auto object-contain"
                 loading="lazy"
               />
@@ -812,22 +1132,23 @@ export function LandingPage({
               </p>
             </div>
 
-            {/* Cars slide in from right once */}
+            {/* Cars slide in from right once (soft mask fade with zero seams) */}
             <div
               style={{ transitionDelay: rewardsReveal.visible ? '100ms' : '0ms' }}
-              className={`tp-reveal lg:col-span-4 relative h-36 sm:h-40 lg:h-44 overflow-hidden ${
-                rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-right-hidden'
-              }`}
+              className={`tp-reveal lg:col-span-4 relative h-36 sm:h-40 lg:h-44 overflow-hidden ${rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-right-hidden'
+                }`}
             >
               <img
                 src={ASSETS.rewardsCars}
                 alt="Passenger and driver campaign reward cars"
+                style={{
+                  maskImage:
+                    'linear-gradient(to right, transparent 0%, #000 28%, #000 100%)',
+                  WebkitMaskImage:
+                    'linear-gradient(to right, transparent 0%, #000 28%, #000 100%)',
+                }}
                 className="h-full w-full object-cover object-center"
                 loading="lazy"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#0B2239] via-[#0B2239]/70 to-transparent"
               />
               <div
                 aria-hidden="true"
@@ -842,120 +1163,117 @@ export function LandingPage({
       <section
         ref={cardsReveal.ref}
         id="drivers-passengers"
-        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
-          cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-        }`}
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+          }`}
       >
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
           {/* For Passengers */}
           <div
             style={{ transitionDelay: cardsReveal.visible ? '0ms' : '0ms' }}
-            className={`tp-reveal flex ${
-              cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-            }`}
+            className={`tp-reveal flex ${cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
           >
-            <div className="tp-hover-card w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col sm:flex-row">
-            <div className="sm:w-[44%] shrink-0 aspect-[4/3] sm:aspect-auto overflow-hidden bg-slate-100">
-              <img
-                src={ASSETS.passengerPhoto}
-                alt="Passenger using TarifPay"
-                className="h-full w-full object-cover object-center"
-                loading="lazy"
-              />
-            </div>
-
-            <div className="flex-1 p-7 sm:p-8 flex flex-col justify-between">
-              <div>
-                <h3 className="font-display text-xl font-extrabold text-[#0B2239]">
-                  {isAm ? 'ለተሳፋሪዎች' : 'For Passengers'}
-                </h3>
-                <p className="text-sm font-bold text-[#0B2239]/80">
-                  {isAm ? 'For Passengers' : 'ለተሳፋሪዎች'}
-                </p>
-
-                <ul className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
-                  {[
-                    isAm ? 'ቀላል እና አስተማማኝ የታሪፍ ክፍያ' : 'Easy and secure fare payment',
-                    isAm
-                      ? 'መተግበሪያ ሳያወርዱ በQR ወይም በሞባይል ይክፈሉ'
-                      : 'Use QR or mobile payment (no app download)',
-                    isAm ? 'ወዲያውኑ ዲጂታል ደረሰኝ ያግኙ' : 'Get instant receipt',
-                    isAm ? 'አስደሳች ሽልማቶችን ያሸንፉ!' : 'Win amazing rewards!',
-                  ].map((bullet) => (
-                    <li key={bullet} className="flex items-center gap-2.5">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#F59E0B] fill-amber-50" />
-                      <span>{bullet}</span>
-                    </li>
-                  ))}
-                </ul>
+            <div className="tp-hover-card w-full overflow-hidden rounded-2xl bg-white shadow-sm flex flex-col sm:flex-row">
+              <div className="sm:w-[44%] shrink-0 aspect-[4/3] sm:aspect-auto overflow-hidden">
+                <img
+                  src={ASSETS.passengerPhoto}
+                  alt="Passenger using TarifPay"
+                  className="h-full w-full object-cover object-center"
+                  loading="lazy"
+                />
               </div>
 
-              <div className="mt-6">
-                <button
-                  type="button"
-                  onClick={() => setInfoModal('passenger')}
-                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
-                >
-                  <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
-                </button>
+              <div className="flex-1 p-7 sm:p-8 flex flex-col justify-between">
+                <div>
+                  <h3 className="font-display text-xl font-extrabold text-[#0B2239]">
+                    {isAm ? 'ለተሳፋሪዎች' : 'For Passengers'}
+                  </h3>
+                  <p className="text-sm font-bold text-[#0B2239]/80">
+                    {isAm ? 'For Passengers' : 'ለተሳፋሪዎች'}
+                  </p>
+
+                  <ul className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
+                    {[
+                      isAm ? 'ቀላል እና አስተማማኝ የታሪፍ ክፍያ' : 'Easy and secure fare payment',
+                      isAm
+                        ? 'መተግበሪያ ሳያወርዱ በQR ወይም በሞባይል ይክፈሉ'
+                        : 'Use QR or mobile payment (no app download)',
+                      isAm ? 'ወዲያውኑ ዲጂታል ደረሰኝ ያግኙ' : 'Get instant receipt',
+                      isAm ? 'አስደሳች ሽልማቶችን ያሸንፉ!' : 'Win amazing rewards!',
+                    ].map((bullet) => (
+                      <li key={bullet} className="flex items-center gap-2.5">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-[#F59E0B] fill-amber-50" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="mt-6">
+                  <button
+                    type="button"
+                    onClick={() => setInfoModal('passenger')}
+                    className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
+                  >
+                    <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  </button>
+                </div>
               </div>
-            </div>
             </div>
           </div>
 
           {/* For Drivers */}
           <div
             style={{ transitionDelay: cardsReveal.visible ? '100ms' : '0ms' }}
-            className={`tp-reveal flex ${
-              cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-            }`}
+            className={`tp-reveal flex ${cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
           >
-            <div className="tp-hover-card w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col sm:flex-row">
-            <div className="sm:w-[44%] shrink-0 aspect-[4/3] sm:aspect-auto overflow-hidden bg-slate-100">
-              <img
-                src={ASSETS.driverPhoto}
-                alt="Driver standing beside bus"
-                className="h-full w-full object-cover object-center"
-                loading="lazy"
-              />
-            </div>
-
-            <div className="flex-1 p-7 sm:p-8 flex flex-col justify-between">
-              <div>
-                <h3 className="font-display text-xl font-extrabold text-[#0B2239]">
-                  {isAm ? 'ለአሽከርካሪዎች' : 'For Drivers'}
-                </h3>
-                <p className="text-sm font-bold text-[#0B2239]/80">
-                  {isAm ? 'For Drivers' : 'ለአሽከርካሪዎች'}
-                </p>
-
-                <ul className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
-                  {[
-                    isAm ? 'ክፍያዎችን በቀላሉ ይቀበሉ' : 'Receive payments easily',
-                    isAm ? 'በቀጥታ የድምፅና የመቀመጫ ማረጋገጫ ያግኙ' : 'Get real-time confirmation',
-                    isAm ? 'የሽልማት ዘመቻውን ይቀላቀሉ' : 'Join the rewards campaign',
-                    isAm ? 'ከTarifPay ጋር አብረው ይደጉ' : 'Grow with TarifPay',
-                  ].map((bullet) => (
-                    <li key={bullet} className="flex items-center gap-2.5">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#F59E0B] fill-amber-50" />
-                      <span>{bullet}</span>
-                    </li>
-                  ))}
-                </ul>
+            <div className="tp-hover-card w-full overflow-hidden rounded-2xl bg-white shadow-sm flex flex-col sm:flex-row">
+              <div className="sm:w-[44%] shrink-0 aspect-[4/3] sm:aspect-auto overflow-hidden">
+                <img
+                  src={ASSETS.driverPhoto}
+                  alt="Driver standing beside bus"
+                  className="h-full w-full object-cover object-center"
+                  loading="lazy"
+                />
               </div>
 
-              <div className="mt-6">
-                <button
-                  type="button"
-                  onClick={() => setInfoModal('driver')}
-                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
-                >
-                  <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
-                </button>
+              <div className="flex-1 p-7 sm:p-8 flex flex-col justify-between">
+                <div>
+                  <h3 className="font-display text-xl font-extrabold text-[#0B2239]">
+                    {isAm ? 'ለአሽከርካሪዎች' : 'For Drivers'}
+                  </h3>
+                  <p className="text-sm font-bold text-[#0B2239]/80">
+                    {isAm ? 'For Drivers' : 'ለአሽከርካሪዎች'}
+                  </p>
+
+                  <ul className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
+                    {[
+                      isAm ? 'ክፍያዎችን በቀላሉ ይቀበሉ' : 'Receive payments easily',
+                      isAm ? 'በቀጥታ የድምፅና የመቀመጫ ማረጋገጫ ያግኙ' : 'Get real-time confirmation',
+                      isAm ? 'የሽልማት ዘመቻውን ይቀላቀሉ' : 'Join the rewards campaign',
+                      isAm ? 'ከTarifPay ጋር አብረው ይደጉ' : 'Grow with TarifPay',
+                    ].map((bullet) => (
+                      <li key={bullet} className="flex items-center gap-2.5">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-[#F59E0B] fill-amber-50" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="mt-6">
+                  <button
+                    type="button"
+                    onClick={() => setInfoModal('driver')}
+                    className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
+                  >
+                    <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  </button>
+                </div>
               </div>
-            </div>
             </div>
           </div>
         </div>
@@ -965,53 +1283,49 @@ export function LandingPage({
       <section
         ref={partnersReveal.ref}
         id="partners"
-        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
-          partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-        }`}
+        className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+          }`}
       >
         <SectionHeading
           titleEn={isAm ? 'የእኛ አጋሮች' : 'Our Partners'}
           subtitleAm={isAm ? 'Our Partners' : 'የእኛ አጋሮች'}
         />
 
-        <div className="tp-hover-card mt-12 rounded-2xl border border-slate-200/80 bg-white px-6 py-5 shadow-sm sm:px-8">
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 items-center lg:gap-0 lg:divide-x lg:divide-amber-300/80">
+        <div className="tp-hover-card mt-12 rounded-2xl bg-white px-4 py-5 shadow-sm sm:px-8">
+          <div className="grid grid-cols-2 gap-5 sm:gap-6 lg:grid-cols-4 items-center lg:gap-4">
             <div
               style={{ transitionDelay: partnersReveal.visible ? '0ms' : '0ms' }}
-              className={`tp-reveal flex items-center justify-center gap-2.5 px-4 py-1 ${
-                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-              }`}
+              className={`tp-reveal flex items-center justify-center gap-2 px-2 py-2 ${partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+                }`}
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0369A1] text-white shrink-0">
                 <ShieldCheck className="h-4 w-4" />
               </span>
-              <span className="font-display text-lg font-extrabold text-[#0B2239]">
+              <span className="font-display text-base sm:text-lg font-extrabold text-[#0B2239]">
                 Addis<span className="text-[#0369A1]">Pay</span>
               </span>
             </div>
 
             <div
               style={{ transitionDelay: partnersReveal.visible ? '100ms' : '0ms' }}
-              className={`tp-reveal flex items-center justify-center px-4 py-1 ${
-                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-              }`}
+              className={`tp-reveal flex items-center justify-center px-2 py-2 ${partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+                }`}
             >
               <img
                 src={ASSETS.enqopaLogo}
                 alt="Enqopa Technologies PLC"
-                className="h-8 w-auto object-contain"
+                className="h-7 sm:h-8 max-w-[140px] w-auto object-contain"
                 loading="lazy"
               />
             </div>
 
             <div
               style={{ transitionDelay: partnersReveal.visible ? '200ms' : '0ms' }}
-              className={`tp-reveal flex items-center justify-center gap-2.5 px-4 py-1 text-left ${
-                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-              }`}
+              className={`tp-reveal flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2.5 px-2 py-2 text-center sm:text-left ${partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+                }`}
             >
               <Landmark className="h-5 w-5 shrink-0 text-[#0B2239]" />
-              <div className="leading-tight">
+              <div className="leading-tight min-w-0">
                 <div className="font-display text-xs sm:text-sm font-bold text-[#0B2239]">
                   {isAm ? 'የባህር ዳር ትራንስፖርት' : 'Bahir Dar Transport'}
                 </div>
@@ -1023,11 +1337,10 @@ export function LandingPage({
 
             <div
               style={{ transitionDelay: partnersReveal.visible ? '300ms' : '0ms' }}
-              className={`tp-reveal flex items-center justify-center px-4 py-1 ${
-                partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-              }`}
+              className={`tp-reveal flex items-center justify-center px-2 py-2 ${partnersReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+                }`}
             >
-              <span className="font-display text-sm font-bold text-[#0B2239]">
+              <span className="font-display text-xs sm:text-sm font-bold text-[#0B2239]">
                 {isAm ? 'እና ሌሎችም...' : 'and more...'}
               </span>
             </div>
@@ -1038,47 +1351,45 @@ export function LandingPage({
       {/* 7. COMPACT BOTTOM ROW: FAQ + CONTACT US */}
       <section
         ref={bottomReveal.ref}
-        className={`tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${
-          bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-        }`}
+        className={`tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+          }`}
       >
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-stretch">
           {/* Compact FAQ Card */}
           <div
             id="faq"
             style={{ transitionDelay: bottomReveal.visible ? '0ms' : '0ms' }}
-            className={`scroll-mt-16 tp-reveal lg:col-span-5 flex ${
-              bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-            }`}
+            className={`scroll-mt-16 tp-reveal lg:col-span-5 flex ${bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
           >
-            <div className="tp-hover-card w-full rounded-2xl border border-slate-200 bg-white p-7 sm:p-8 shadow-sm flex items-center gap-5">
-            <img
-              src={ASSETS.badgeFaq}
-              alt="Frequently Asked Questions"
-              className="h-20 w-20 shrink-0 object-contain"
-              loading="lazy"
-            />
-            <div className="min-w-0">
-              <h2 className="font-display text-xl font-extrabold text-[#0B2239]">
-                {isAm ? 'ተደጋጋሚ ጥያቄዎች' : 'FAQ'}
-              </h2>
-              <p className="text-xs sm:text-sm font-bold text-[#0B2239]/80">
-                {isAm ? 'Frequently Asked Questions' : 'ተደጋጋሚ ጥያቄዎች'}
-              </p>
-              <p className="mt-2 text-xs text-slate-600 leading-[1.6]">
-                {isAm
-                  ? 'ስለ TarifPay ተደጋጋሚ ጥያቄዎች መልስ ያግኙ።'
-                  : 'Find answers to common questions about TarifPay.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => setInfoModal('faq')}
-                className="tp-hover-btn mt-4 inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#133556]"
-              >
-                <span>{isAm ? 'ጥያቄዎችን ይመልከቱ' : 'View FAQ'}</span>
-                <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
-              </button>
-            </div>
+            <div className="tp-hover-card w-full rounded-2xl bg-white p-7 sm:p-8 shadow-sm flex items-center gap-5">
+              <img
+                src={ASSETS.badgeFaq}
+                alt="Frequently Asked Questions"
+                className="h-20 w-20 shrink-0 object-contain"
+                loading="lazy"
+              />
+              <div className="min-w-0">
+                <h2 className="font-display text-xl font-extrabold text-[#0B2239]">
+                  {isAm ? 'ተደጋጋሚ ጥያቄዎች' : 'FAQ'}
+                </h2>
+                <p className="text-xs sm:text-sm font-bold text-[#0B2239]/80">
+                  {isAm ? 'Frequently Asked Questions' : 'ተደጋጋሚ ጥያቄዎች'}
+                </p>
+                <p className="mt-2 text-xs text-slate-600 leading-[1.6]">
+                  {isAm
+                    ? 'ስለ TarifPay ተደጋጋሚ ጥያቄዎች መልስ ያግኙ።'
+                    : 'Find answers to common questions about TarifPay.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setInfoModal('faq')}
+                  className="tp-hover-btn mt-4 inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#133556]"
+                >
+                  <span>{isAm ? 'ጥያቄዎችን ይመልከቱ' : 'View FAQ'}</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1086,56 +1397,55 @@ export function LandingPage({
           <div
             id="contact"
             style={{ transitionDelay: bottomReveal.visible ? '100ms' : '0ms' }}
-            className={`scroll-mt-16 tp-reveal lg:col-span-7 flex ${
-              bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
-            }`}
+            className={`scroll-mt-16 tp-reveal lg:col-span-7 flex ${bottomReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
+              }`}
           >
-            <div className="tp-hover-card w-full relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm grid grid-cols-1 sm:grid-cols-12 items-stretch">
-            <div className="sm:col-span-7 p-7 sm:p-8 flex flex-col justify-between z-10 bg-white">
-              <div>
-                <h2 className="font-display text-xl font-extrabold text-[#0B2239]">
-                  {isAm ? 'ያግኙን' : 'Contact Us'}
-                </h2>
-                <p className="text-xs sm:text-sm font-bold text-[#0B2239]/80">
-                  {isAm ? 'Contact Us' : 'ያግኙን'}
-                </p>
+            <div className="tp-hover-card w-full relative overflow-hidden rounded-2xl bg-white shadow-sm grid grid-cols-1 sm:grid-cols-12 items-stretch">
+              <div className="sm:col-span-7 p-7 sm:p-8 flex flex-col justify-between z-10 bg-white">
+                <div>
+                  <h2 className="font-display text-xl font-extrabold text-[#0B2239]">
+                    {isAm ? 'ያግኙን' : 'Contact Us'}
+                  </h2>
+                  <p className="text-xs sm:text-sm font-bold text-[#0B2239]/80">
+                    {isAm ? 'Contact Us' : 'ያግኙን'}
+                  </p>
 
-                <div className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
-                  <div className="flex items-center gap-2.5">
-                    <MapPin className="h-4 w-4 shrink-0 text-[#0B2239]" />
-                    <span>{isAm ? 'ባህር ዳር፣ ኢትዮጵያ' : 'Bahir Dar, Ethiopia'}</span>
+                  <div className="mt-4 space-y-2.5 text-xs sm:text-sm font-medium text-slate-700 leading-[1.6]">
+                    <div className="flex items-center gap-2.5">
+                      <MapPin className="h-4 w-4 shrink-0 text-[#0B2239]" />
+                      <span>{isAm ? 'ባህር ዳር፣ ኢትዮጵያ' : 'Bahir Dar, Ethiopia'}</span>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <Building2 className="h-4 w-4 shrink-0 text-[#0B2239]" />
+                      <span>Enqopa Technologies PLC</span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2.5">
-                    <Building2 className="h-4 w-4 shrink-0 text-[#0B2239]" />
-                    <span>Enqopa Technologies PLC</span>
-                  </div>
+                </div>
+
+                <div className="mt-5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoModal('contact')}
+                    className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs font-bold text-white ring-2 ring-[#F59E0B]/70 hover:bg-[#133556]"
+                  >
+                    <span>{isAm ? 'አግኙን' : 'Get in Touch'}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  </button>
                 </div>
               </div>
 
-              <div className="mt-5">
-                <button
-                  type="button"
-                  onClick={() => setInfoModal('contact')}
-                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs font-bold text-white ring-2 ring-[#F59E0B]/70 hover:bg-[#133556]"
-                >
-                  <span>{isAm ? 'አግኙን' : 'Get in Touch'}</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
-                </button>
+              <div className="sm:col-span-5 relative min-h-[180px] overflow-hidden">
+                <img
+                  src={ASSETS.tanaBanner}
+                  alt="Bahir Dar Lake Tana shoreline"
+                  className="h-full w-full object-cover object-center"
+                  loading="lazy"
+                />
+                <div
+                  aria-hidden="true"
+                  className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-white via-white/75 to-transparent"
+                />
               </div>
-            </div>
-
-            <div className="sm:col-span-5 relative min-h-[180px] overflow-hidden">
-              <img
-                src={ASSETS.tanaBanner}
-                alt="Bahir Dar Lake Tana shoreline"
-                className="h-full w-full object-cover object-center"
-                loading="lazy"
-              />
-              <div
-                aria-hidden="true"
-                className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-white to-transparent"
-              />
-            </div>
             </div>
           </div>
         </div>
@@ -1240,9 +1550,8 @@ export function LandingPage({
                       >
                         <span>{isAm ? item.qAm : item.qEn}</span>
                         <ChevronDown
-                          className={`h-4 w-4 shrink-0 transition-transform ${
-                            isOpen ? 'rotate-180' : ''
-                          }`}
+                          className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''
+                            }`}
                         />
                       </button>
                       {isOpen && (

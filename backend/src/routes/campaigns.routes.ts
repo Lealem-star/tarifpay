@@ -10,6 +10,48 @@ import {
 export const campaignsRouter = Router();
 
 /**
+ * Public landing page banners configured by Operations / Super Admin.
+ * Returns only active banners matching their timing mode (ALWAYS or active SCHEDULED window).
+ */
+campaignsRouter.get(
+  '/banners',
+  asyncHandler(async (_req, res) => {
+    const now = new Date();
+    const banners = await prisma.campaignBanner.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          { displayMode: 'ALWAYS' },
+          {
+            displayMode: 'SCHEDULED',
+            AND: [
+              { OR: [{ startAt: null }, { startAt: { lte: now } }] },
+              { OR: [{ endAt: null }, { endAt: { gt: now } }] },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    res.json({
+      banners: banners.map((b) => ({
+        id: b.id,
+        titleEn: b.titleEn,
+        titleAm: b.titleAm,
+        buttonLabelEn: b.buttonLabelEn,
+        buttonLabelAm: b.buttonLabelAm,
+        buttonAction: b.buttonAction,
+        imageDataUrl: b.imageDataUrl,
+        displayMode: b.displayMode,
+        durationSeconds: b.durationSeconds,
+        sortOrder: b.sortOrder,
+      })),
+    });
+  }),
+);
+
+/**
  * Public campaign overview: exposes active campaign details, prizes, and
  * closing date without leaking private participant records.
  */

@@ -36,6 +36,8 @@ export function createApp() {
     }),
   );
 
+  // Allow higher payload size only for Operations banner image uploads
+  app.use('/api/v1/admin/campaigns/banners', express.json({ limit: '2mb' }));
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/', (_req, res) => {
