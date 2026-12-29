@@ -31,6 +31,11 @@ const PassengerLoginPage = lazy(() =>
     default: m.PassengerLoginPage,
   })),
 );
+const SupportPage = lazy(() =>
+  import('./pages/SupportPage').then((m) => ({
+    default: m.SupportPage,
+  })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -71,6 +76,9 @@ export function App() {
   const [routeState, setRouteState] = useState<ParsedRoute>(resolveInitialRoute);
   const [authedPassenger, setAuthedPassenger] =
     useState<PassengerProfile | null>(null);
+  const [landingTargetSection, setLandingTargetSection] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     // Keep `/` and `#/home` rendering the same home page; promote any `?driver=` search
@@ -158,7 +166,8 @@ export function App() {
     navigateHash('app', { driver: routeState.driverCode });
   }, [routeState.driverCode]);
 
-  const goHome = useCallback(() => {
+  const goHome = useCallback((sectionId?: string) => {
+    setLandingTargetSection(sectionId ?? null);
     navigateHash('home');
   }, []);
 
@@ -251,12 +260,38 @@ export function App() {
     );
   }
 
+  if (routeState.route === 'faq' || routeState.route === 'contact') {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <SupportPage
+          lang={lang}
+          initialSection={routeState.route === 'contact' ? 'contact' : 'faq'}
+          onToggleLang={toggleLang}
+          onGoHome={goHome}
+          onOpenApp={openPassengerApp}
+          onOpenTerms={() => openLegal('terms')}
+          onOpenPrivacy={() => openLegal('privacy')}
+          onOpenDeleteAccount={() => {
+            navigateHash('delete-account');
+            window.scrollTo({ top: 0 });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <LandingPage
         lang={lang}
+        targetSection={landingTargetSection}
+        onClearTargetSection={() => setLandingTargetSection(null)}
         onToggleLang={toggleLang}
         onOpenApp={openPassengerApp}
+        onOpenContact={() => {
+          navigateHash('contact');
+          window.scrollTo({ top: 0 });
+        }}
         onOpenTerms={() => openLegal('terms')}
         onOpenPrivacy={() => openLegal('privacy')}
         onOpenDeleteAccount={() => {

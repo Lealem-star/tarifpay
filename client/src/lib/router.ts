@@ -3,6 +3,8 @@ export type AppRoute =
   | 'login'
   | 'app'
   | 'admin'
+  | 'faq'
+  | 'contact'
   | 'terms'
   | 'privacy'
   | 'delete-account';
@@ -130,6 +132,13 @@ export function parseHashRoute(): ParsedRoute {
     route = 'admin';
     adminPrefix = 'staff';
     adminPage = parseAdminRoutePageWithPrefix(normalizedPath, 'staff');
+  } else if (
+    normalizedPath === 'faq' ||
+    normalizedPath === 'support'
+  ) {
+    route = 'faq';
+  } else if (normalizedPath === 'contact') {
+    route = 'contact';
   } else if (
     normalizedPath === 'policy/terms' ||
     normalizedPath === 'terms'
