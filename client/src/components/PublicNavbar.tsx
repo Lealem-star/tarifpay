@@ -33,7 +33,7 @@ export function PublicNavbar({
     { id: 'how-it-works', label: isAm ? 'አሰራሩ' : 'How It Works' },
     {
       id: 'drivers-passengers',
-      label: isAm ? 'ተሳፋሪዎችና አሽከርካሪዎች' : 'Passengers & Drivers',
+      label: isAm ? 'ተጠቃሚዎች' : 'Drivenger',
     },
     { id: 'rewards', label: isAm ? 'ሽልማቶች' : 'Rewards' },
     { id: 'partners', label: isAm ? 'አጋሮች' : 'Partners' },

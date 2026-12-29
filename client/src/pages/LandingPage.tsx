@@ -254,7 +254,7 @@ export function LandingPage({
 }: LandingPageProps) {
   const isAm = lang === 'am';
   const [activeNavId, setActiveNavId] = useState<PublicNavId>('hero');
-  const [infoModal, setInfoModal] = useState<'passenger' | 'driver' | null>(null);
+  const [infoModal, setInfoModal] = useState<'driver' | null>(null);
   const [campaignData, setCampaignData] = useState<PublicCampaignResponse | null>(null);
 
   const featuresReveal = useRevealOnce<HTMLElement>();
@@ -986,7 +986,12 @@ export function LandingPage({
         className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${rewardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
           }`}
       >
-        <div className="tp-hover-card relative overflow-hidden rounded-2xl bg-[#0B2239] text-white shadow-lg">
+        <SectionHeading
+          titleEn={isAm ? 'ሽልማቶች' : 'Rewards'}
+          subtitleAm={isAm ? 'Rewards' : 'ሽልማቶች'}
+        />
+
+        <div className="tp-hover-card mt-12 relative overflow-hidden rounded-2xl bg-[#0B2239] text-white shadow-lg">
           <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
             {/* Trophy slides in from left once (seamless radial edge fade into #0B2239) */}
             <div
@@ -1065,7 +1070,12 @@ export function LandingPage({
         className={`scroll-mt-16 tp-reveal mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-24 ${cardsReveal.visible ? 'tp-reveal-visible' : 'tp-reveal-hidden'
           }`}
       >
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <SectionHeading
+          titleEn={isAm ? 'ተጠቃሚዎች' : 'Drivenger'}
+          subtitleAm={isAm ? 'Drivenger' : 'ተጠቃሚዎች'}
+        />
+
+        <div className="mt-12 grid grid-cols-1 gap-8 lg:grid-cols-2">
           {/* For Passengers */}
           <div
             style={{ transitionDelay: cardsReveal.visible ? '0ms' : '0ms' }}
@@ -1111,11 +1121,12 @@ export function LandingPage({
                 <div className="mt-6">
                   <button
                     type="button"
-                    onClick={() => setInfoModal('passenger')}
-                    className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
+                    onClick={onOpenApp}
+                    className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#F59E0B] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-[#0B2239] shadow-lg shadow-[#F59E0B]/20 hover:bg-[#fbbf24]"
                   >
-                    <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                    <CarFront className="h-4 w-4 shrink-0" />
+                    <span>{isAm ? 'ጉዞ ይቀላቀሉ' : 'Join a Ride'}</span>
+                    <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -1166,10 +1177,17 @@ export function LandingPage({
                   <button
                     type="button"
                     onClick={() => setInfoModal('driver')}
-                    className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#0B2239] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133556]"
+                    className="tp-hover-btn inline-flex items-center gap-3 rounded-full bg-[#01875F] px-5 py-2.5 text-white shadow-lg hover:bg-[#01704F]"
                   >
-                    <span>{isAm ? 'ተጨማሪ እወቅ' : 'Learn More'}</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[#F59E0B]" />
+                    <Play className="h-4 w-4 fill-white shrink-0" />
+                    <span className="text-left leading-tight">
+                      <span className="block text-[9px] font-semibold uppercase tracking-wider text-emerald-100">
+                        GET IT ON
+                      </span>
+                      <span className="block text-xs sm:text-sm font-extrabold">
+                        Google Play
+                      </span>
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1291,7 +1309,7 @@ export function LandingPage({
                 </p>
               </div>
 
-              <div className="relative z-10 mt-7 flex flex-wrap items-center gap-3.5">
+              <div className="relative z-10 mt-7 flex flex-wrap items-center justify-end gap-3.5">
                 <button
                   type="button"
                   onClick={() => setInfoModal('driver')}
@@ -1346,7 +1364,7 @@ export function LandingPage({
                 </p>
               </div>
 
-              <div className="relative z-10 mt-7 flex flex-wrap items-center gap-3.5">
+              <div className="relative z-10 mt-7 flex flex-wrap items-center justify-end gap-3.5">
                 <button
                   type="button"
                   onClick={onOpenApp}
@@ -1364,26 +1382,44 @@ export function LandingPage({
 
       {/* 8. DEEP NAVY FOOTER */}
       <footer className="bg-[#0B2239] text-white border-t border-white/10">
-        <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-8">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2 shrink-0">
+        <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            {/* Left: Brand + Two-line italic slogan */}
+            <div className="flex flex-wrap items-center gap-4 sm:gap-5">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <img
                   src={ASSETS.icon}
                   alt="TarifPay"
-                  className="h-7 w-auto object-contain"
+                  className="h-8 w-auto object-contain"
                 />
-                <span className="font-display text-lg font-extrabold leading-none">
+                <span className="font-display text-xl font-extrabold leading-none">
                   <span className="text-white">Tarif</span>
                   <span className="text-[#F59E0B]">Pay</span>
                 </span>
               </div>
-              <p className="text-xs italic text-slate-300 leading-[1.6]">
-                {isAm ? 'ብልህ እና ጥሬ ገንዘብ-አልባ ከተማ በጋራ' : 'Together for a Smarter, Cashless City'}
+              <p className="text-xs italic text-slate-300 leading-snug">
+                {isAm ? (
+                  <>
+                    ብልህ እና ጥሬ ገንዘብ-አልባ
+                    <br />
+                    ከተማ በጋራ
+                  </>
+                ) : (
+                  <>
+                    Together for a Smarter,
+                    <br />
+                    Cashless City
+                  </>
+                )}
               </p>
+              <span
+                aria-hidden="true"
+                className="hidden lg:inline-block h-9 w-px bg-white/15 ml-2"
+              />
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300">
+            {/* Center: Legal & account links */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:text-[13px] font-medium text-slate-200">
               <button
                 type="button"
                 onClick={onOpenPrivacy}
@@ -1409,8 +1445,74 @@ export function LandingPage({
               </button>
             </div>
 
-            <div className="text-xs text-slate-400 leading-[1.6]">
-              &copy; 2026 TarifPay &middot; Enqopa Technologies PLC. {isAm ? 'መብቱ በህግ የተጠበቀ ነው።' : 'All rights reserved.'}
+            {/* Right: Follow Us social buttons + Copyright */}
+            <div className="flex flex-col items-start lg:items-end gap-2">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-bold text-white">
+                  {isAm ? 'ይከተሉን' : 'Follow Us'}
+                </span>
+                <div className="flex items-center gap-2">
+                  {[
+                    {
+                      id: 'youtube',
+                      label: 'YouTube',
+                      href: 'https://www.youtube.com/@TarifPay',
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                          <path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4a2.5 2.5 0 0 0-1.8 1.8A26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8zM10 15V9l5.2 3-5.2 3z" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      id: 'telegram',
+                      label: 'Telegram',
+                      href: 'https://t.me/tarifpay_et',
+                      icon: (
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                          <path d="M20.7 4.6 3.5 11.2c-1.2.5-1.2 1.1-.2 1.4l4.4 1.4 10.2-6.4c.5-.3.9-.1.5.2l-8.3 7.5-.3 4.5c.5 0 .7-.2 1-.5l2.2-2.1 4.6 3.4c.8.5 1.4.2 1.6-.8l3-14.1c.3-1.2-.5-1.7-1.4-1.3z" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      id: 'instagram',
+                      label: 'Instagram',
+                      href: 'https://www.instagram.com/thebaseoftheworld?bqrl=MTdzN3U5ODYwdThzYw==',
+                      icon: (
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="3" y="3" width="18" height="18" rx="5" />
+                          <circle cx="12" cy="12" r="4" />
+                          <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+                        </svg>
+                      ),
+                    },
+                  ].map((social) => (
+                    <a
+                      key={social.id}
+                      href={social.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={social.label}
+                      title={social.label}
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#0B2239] shadow-xs transition hover:bg-[#F59E0B] hover:scale-105"
+                    >
+                      {social.icon}
+                    </a>
+                  ))}
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-400 leading-[1.6]">
+                &copy; 2026 TarifPay &middot; Enqopa Technologies PLC. {isAm ? 'መብቱ በህግ የተጠበቀ ነው።' : 'All rights reserved.'}
+              </div>
             </div>
           </div>
         </div>
@@ -1430,7 +1532,6 @@ export function LandingPage({
           >
             <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-3">
               <h3 className="font-display text-lg font-extrabold">
-                {infoModal === 'passenger' && (isAm ? 'ለተሳፋሪዎች መመሪያ' : 'For Passengers')}
                 {infoModal === 'driver' && (isAm ? 'የTarifPay አሽከርካሪ መተግበሪያ' : 'TarifPay Driver App')}
               </h3>
               <button
@@ -1442,27 +1543,6 @@ export function LandingPage({
                 <X className="h-5 w-5" />
               </button>
             </div>
-
-            {infoModal === 'passenger' && (
-              <div className="mt-4 space-y-4 text-sm text-slate-700 leading-[1.6]">
-                <p>
-                  {isAm
-                    ? 'ተሳፋሪዎች ምንም መተግበሪያ ማውረድ አያስፈልጋቸውም። ከወንበሩ ጀርባ ያለውን QR በስልክዎ ካሜራ ይቃኙ ወይም ቀጥታ የአሽከርካሪ መለያውን ያስገቡ።'
-                    : 'Passengers do not need to download any mobile app. Scan the vehicle seat-back QR code with your phone browser or enter the 6-digit Driver ID directly.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInfoModal(null);
-                    onOpenApp();
-                  }}
-                  className="tp-hover-btn inline-flex items-center gap-2 rounded-full bg-[#F59E0B] px-5 py-2.5 text-sm font-bold text-[#0B2239]"
-                >
-                  <CarFront className="h-4 w-4" />
-                  <span>{isAm ? 'ጉዞ ይቀላቀሉ / መተግበሪያ ክፈት' : 'Join a Ride / Open Passenger App'}</span>
-                </button>
-              </div>
-            )}
 
             {infoModal === 'driver' && (
               <div className="mt-4 space-y-3 text-sm text-slate-700 leading-[1.6]">
