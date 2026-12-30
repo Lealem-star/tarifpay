@@ -1661,7 +1661,7 @@ export function LandingPage({
               </div>
 
               <div className="text-[11px] text-slate-400 leading-[1.6]">
-                &copy; 2026 TarifPay &middot; Enqopa Technologies PLC. {isAm ? 'መብቱ በህግ የተጠበቀ ነው።' : 'All rights reserved.'}
+                &copy; 2026 TarifPay. {isAm ? 'መብቱ በህግ የተጠበቀ ነው።' : 'All rights reserved.'}
               </div>
             </div>
           </div>

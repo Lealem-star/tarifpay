@@ -254,7 +254,7 @@ export function SupportPage({
             </button>
           </div>
           <div className="text-slate-400">
-            &copy; 2026 TarifPay &middot; Enqopa Technologies PLC.
+            &copy; 2026 TarifPay. {isAm ? 'መብቱ በህግ የተጠበቀ ነው።' : 'All rights reserved.'}
           </div>
         </div>
       </footer>
