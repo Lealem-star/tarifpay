@@ -1,6 +1,11 @@
 import { ArrowLeft, KeyRound, Languages } from 'lucide-react';
 import { FormEvent, useState } from 'react';
-import { apiRequest, setPassengerToken, tr } from '../lib/api';
+import { toast } from '../components/ToastProvider';
+import { setPassengerToken, tr } from '../lib/api';
+import {
+  useRequestPassengerOtpMutation,
+  useVerifyPassengerOtpMutation,
+} from '../store/api/tarifpayApi';
 import type { Lang, PassengerProfile } from '../types';
 
 interface PassengerLoginPageProps {
@@ -20,17 +25,20 @@ export function PassengerLoginPage({
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const [requestOtpMut, { isLoading: requestingOtp }] =
+    useRequestPassengerOtpMutation();
+  const [verifyOtpMut, { isLoading: verifyingOtp }] =
+    useVerifyPassengerOtpMutation();
+  const busy = requestingOtp || verifyingOtp;
 
   const cleanPhoneDigits = phone.replace(/\D/g, '').replace(/^(251|0)/, '');
   const isPhoneValid = /^[97]\d{8}$/.test(cleanPhoneDigits);
   const isCodeValid = /^\d{6}$/.test(code.trim());
 
   async function requestOtp() {
-    setError(null);
     if (!isPhoneValid) {
-      setError(
+      toast.warning(
         lang === 'am'
           ? 'ትክክለኛ የስልክ ቁጥር ያስገቡ (09xxxxxxxx ወይም 07xxxxxxxx)።'
           : 'Enter a valid phone number (09xxxxxxxx or 07xxxxxxxx).',
@@ -38,24 +46,21 @@ export function PassengerLoginPage({
       return;
     }
 
-    setBusy(true);
     try {
-      const res = await apiRequest<{
-        ok: boolean;
-        phone: string;
-        devOtp?: string;
-      }>('/passenger/auth/request-otp', {
-        method: 'POST',
-        body: JSON.stringify({ phone: cleanPhoneDigits }),
-      });
+      const res = await requestOtpMut({ phone: cleanPhoneDigits }).unwrap();
       setDevOtpHint(res.devOtp ?? null);
       setStep('otp');
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Could not send verification code.',
+      toast.info(
+        lang === 'am'
+          ? 'ባለ 6 አሃዝ የማረጋገጫ ኮድ ተልኳል።'
+          : 'Verification OTP sent to your phone.',
       );
-    } finally {
-      setBusy(false);
+    } catch (err) {
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Could not send verification code.',
+      );
     }
   }
 
@@ -66,9 +71,8 @@ export function PassengerLoginPage({
 
   async function handleVerifyOtp(e: FormEvent) {
     e.preventDefault();
-    setError(null);
     if (!isCodeValid) {
-      setError(
+      toast.warning(
         lang === 'am'
           ? 'ባለ 6 አሃዝ የማረጋገጫ ኮድ ያስገቡ።'
           : 'Enter the 6-digit verification code.',
@@ -76,24 +80,22 @@ export function PassengerLoginPage({
       return;
     }
 
-    setBusy(true);
     try {
-      const res = await apiRequest<{
-        token: string;
-        passenger: PassengerProfile;
-      }>('/passenger/auth/verify-otp', {
-        method: 'POST',
-        body: JSON.stringify({
-          phone: cleanPhoneDigits,
-          code: code.trim(),
-        }),
-      });
+      const res = await verifyOtpMut({
+        phone: cleanPhoneDigits,
+        code: code.trim(),
+      }).unwrap();
       setPassengerToken(res.token);
+      toast.success(
+        lang === 'am' ? 'በተሳካ ሁኔታ ገብተዋል።' : 'Signed in successfully.',
+      );
       onAuthenticated(res.passenger);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification failed.');
-    } finally {
-      setBusy(false);
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Verification failed.',
+      );
     }
   }
 
@@ -133,12 +135,6 @@ export function PassengerLoginPage({
                 ? `ወደ +251${cleanPhoneDigits} የተላከውን ባለ 6 አሃዝ ኮድ ያስገቡ።`
                 : `Enter the 6-digit verification code sent to +251${cleanPhoneDigits}.`}
           </p>
-
-          {error && (
-            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
-              {error}
-            </div>
-          )}
 
           {devOtpHint && step === 'otp' && (
             <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
@@ -223,7 +219,6 @@ export function PassengerLoginPage({
                   onClick={() => {
                     setStep('phone');
                     setCode('');
-                    setError(null);
                     setDevOtpHint(null);
                   }}
                   className="text-slate-600 hover:text-slate-900 hover:underline"

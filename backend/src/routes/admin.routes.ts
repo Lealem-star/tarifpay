@@ -977,20 +977,20 @@ adminRouter.get(
       }),
       canViewFinance
         ? prisma.transaction.count({
-            where: {
-              type: 'WITHDRAWAL',
-              status: { in: ['PENDING', 'PROCESSING'] },
-            },
-          })
+          where: {
+            type: 'WITHDRAWAL',
+            status: { in: ['PENDING', 'PROCESSING'] },
+          },
+        })
         : Promise.resolve(0),
       canViewFinance
         ? prisma.transaction.aggregate({
-            where: {
-              type: 'WITHDRAWAL',
-              status: { in: ['PENDING', 'PROCESSING'] },
-            },
-            _sum: { amount: true },
-          })
+          where: {
+            type: 'WITHDRAWAL',
+            status: { in: ['PENDING', 'PROCESSING'] },
+          },
+          _sum: { amount: true },
+        })
         : Promise.resolve(null),
       prisma.refundRequest.count({ where: { status: 'PENDING' } }),
       prisma.refundRequest.count({ where: { status: 'APPROVED' } }),
@@ -1006,32 +1006,32 @@ adminRouter.get(
       prisma.adminAccount.count(),
       canViewFinance
         ? prisma.transaction.aggregate({
-            where: { type: 'FARE', status: 'COMPLETED' },
-            _sum: {
-              amount: true,
-              grossAmount: true,
-              commissionAmount: true,
-              addispayShareAmount: true,
-              tarifpayShareAmount: true,
-            },
-          })
+          where: { type: 'FARE', status: 'COMPLETED' },
+          _sum: {
+            amount: true,
+            grossAmount: true,
+            commissionAmount: true,
+            addispayShareAmount: true,
+            tarifpayShareAmount: true,
+          },
+        })
         : Promise.resolve(null),
       canViewFinance
         ? prisma.transaction.aggregate({
-            where: { type: 'FARE', status: 'COMPLETED', grossAmount: null },
-            _sum: { amount: true },
-          })
+          where: { type: 'FARE', status: 'COMPLETED', grossAmount: null },
+          _sum: { amount: true },
+        })
         : Promise.resolve(null),
       canViewFinance
         ? prisma.transaction.aggregate({
-            where: { type: 'WITHDRAWAL', status: 'COMPLETED' },
-            _sum: { amount: true },
-          })
+          where: { type: 'WITHDRAWAL', status: 'COMPLETED' },
+          _sum: { amount: true },
+        })
         : Promise.resolve(null),
       canViewFinance
         ? prisma.driver.aggregate({
-            _sum: { balance: true },
-          })
+          _sum: { balance: true },
+        })
         : Promise.resolve(null),
       prisma.transaction.findMany({
         where: canViewFinance ? undefined : { type: 'FARE' },
@@ -1087,9 +1087,9 @@ adminRouter.get(
       }),
       canViewAudit
         ? prisma.auditLog.findMany({
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            take: 6,
-          })
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 6,
+        })
         : Promise.resolve([]),
     ]);
 
@@ -1113,11 +1113,11 @@ adminRouter.get(
 
     const grossVolume = canViewFinance
       ? Number(
-          (
-            Number(fareAgg?._sum.grossAmount ?? 0) +
-            Number(legacyGrossAgg?._sum.amount ?? 0)
-          ).toFixed(2),
-        )
+        (
+          Number(fareAgg?._sum.grossAmount ?? 0) +
+          Number(legacyGrossAgg?._sum.amount ?? 0)
+        ).toFixed(2),
+      )
       : undefined;
     const driverNetVolume = canViewFinance
       ? Number(fareAgg?._sum.amount ?? 0)
@@ -1150,18 +1150,18 @@ adminRouter.get(
         activeStaffCount,
         ...(canViewFinance
           ? {
-              grossVolume,
-              driverNetVolume,
-              totalCommission,
-              addispayShareTotal,
-              tarifpayShareTotal,
-              commissionConfigured: Boolean(commissionConfig?.isConfigured),
-              totalWithdrawn: Number(withdrawalAgg?._sum.amount ?? 0),
-              pendingWithdrawalAmount: Number(
-                pendingWithdrawalAgg?._sum.amount ?? 0,
-              ),
-              totalDriverBalances: Number(balanceAgg?._sum.balance ?? 0),
-            }
+            grossVolume,
+            driverNetVolume,
+            totalCommission,
+            addispayShareTotal,
+            tarifpayShareTotal,
+            commissionConfigured: Boolean(commissionConfig?.isConfigured),
+            totalWithdrawn: Number(withdrawalAgg?._sum.amount ?? 0),
+            pendingWithdrawalAmount: Number(
+              pendingWithdrawalAgg?._sum.amount ?? 0,
+            ),
+            totalDriverBalances: Number(balanceAgg?._sum.balance ?? 0),
+          }
           : {}),
       },
       reports: {
@@ -1207,10 +1207,10 @@ adminRouter.get(
             grossAmount: Number(r.grossAmount),
             ...(canViewFinance
               ? {
-                  driverNetReversal: Number(r.driverNetReversal),
-                  commissionReversal: Number(r.commissionReversal),
-                  driverBalanceShortfall: Number(r.driverBalanceShortfall),
-                }
+                driverNetReversal: Number(r.driverNetReversal),
+                commissionReversal: Number(r.commissionReversal),
+                driverBalanceShortfall: Number(r.driverBalanceShortfall),
+              }
               : {}),
             reason: r.reason,
             status: r.status,
@@ -1223,20 +1223,20 @@ adminRouter.get(
         },
         ...(canViewAudit
           ? {
-              governance: {
-                activeStaffCount,
-                totalStaffCount,
-                recentAuditLogs: recentAuditLogs.map((log) => ({
-                  id: log.id,
-                  actorType: log.actorType,
-                  actorId: log.actorId,
-                  action: log.action,
-                  status: log.status,
-                  details: log.details,
-                  createdAt: log.createdAt.toISOString(),
-                })),
-              },
-            }
+            governance: {
+              activeStaffCount,
+              totalStaffCount,
+              recentAuditLogs: recentAuditLogs.map((log) => ({
+                id: log.id,
+                actorType: log.actorType,
+                actorId: log.actorId,
+                action: log.action,
+                status: log.status,
+                details: log.details,
+                createdAt: log.createdAt.toISOString(),
+              })),
+            },
+          }
           : {}),
       },
       dailyRevenue: Array.from(dayBuckets.values()),
@@ -1246,20 +1246,20 @@ adminRouter.get(
           ...serialized,
           ...(!canViewFinance
             ? {
-                amount: serialized.grossAmount ?? serialized.amount,
-                commissionAmount: undefined,
-                addispayShareAmount: undefined,
-                tarifpayShareAmount: undefined,
-                commissionPercentApplied: undefined,
-                addispaySharePercentApplied: undefined,
-                tarifpaySharePercentApplied: undefined,
-              }
+              amount: serialized.grossAmount ?? serialized.amount,
+              commissionAmount: undefined,
+              addispayShareAmount: undefined,
+              tarifpayShareAmount: undefined,
+              commissionPercentApplied: undefined,
+              addispaySharePercentApplied: undefined,
+              tarifpaySharePercentApplied: undefined,
+            }
             : {}),
           driver: tx.driver
             ? {
-                ...tx.driver,
-                phone: maskPhoneForRole(tx.driver.phone, req.adminRole) ?? '',
-              }
+              ...tx.driver,
+              phone: maskPhoneForRole(tx.driver.phone, req.adminRole) ?? '',
+            }
             : null,
         };
       }),
@@ -1302,7 +1302,7 @@ adminRouter.get(
     );
     const monthStart = new Date(
       Date.UTC(addisNow.getUTCFullYear(), addisNow.getUTCMonth(), 1) -
-        addisOffsetMs,
+      addisOffsetMs,
     );
 
     const [
@@ -1364,8 +1364,8 @@ adminRouter.get(
     const rangeParam = String(req.query.range ?? 'daily').toLowerCase();
     const range =
       rangeParam === 'weekly' ||
-      rangeParam === 'monthly' ||
-      rangeParam === 'custom'
+        rangeParam === 'monthly' ||
+        rangeParam === 'custom'
         ? rangeParam
         : 'daily';
 
@@ -1608,11 +1608,11 @@ adminRouter.get(
         ...serializeTrip(t),
         route: t.route
           ? {
-              id: t.route.id,
-              fromName: t.route.fromName,
-              toName: t.route.toName,
-              fare: Number(t.route.fare),
-            }
+            id: t.route.id,
+            fromName: t.route.fromName,
+            toName: t.route.toName,
+            fare: Number(t.route.fare),
+          }
           : null,
       })),
       transactions: transactionsInWindow.map(serializeTransaction),
@@ -1728,9 +1728,9 @@ adminRouter.get(
         seats: parseSeatsJson(t.seatsJson, t.seatCount),
         driver: t.driver
           ? {
-              ...t.driver,
-              phone: maskPhoneForRole(t.driver.phone, req.adminRole) ?? '',
-            }
+            ...t.driver,
+            phone: maskPhoneForRole(t.driver.phone, req.adminRole) ?? '',
+          }
           : null,
         route: t.route
           ? { ...t.route, fare: Number(t.route.fare) }
@@ -1838,55 +1838,55 @@ adminRouter.get(
         }),
         canViewFinance
           ? prisma.transaction.aggregate({
-              where: {
-                ...where,
-                type: 'FARE',
-                status: 'COMPLETED',
-              },
-              _sum: {
-                amount: true,
-                grossAmount: true,
-                commissionAmount: true,
-                addispayShareAmount: true,
-                tarifpayShareAmount: true,
-              },
-            })
+            where: {
+              ...where,
+              type: 'FARE',
+              status: 'COMPLETED',
+            },
+            _sum: {
+              amount: true,
+              grossAmount: true,
+              commissionAmount: true,
+              addispayShareAmount: true,
+              tarifpayShareAmount: true,
+            },
+          })
           : Promise.resolve(null),
         canViewFinance
           ? prisma.transaction.aggregate({
-              where: {
-                ...where,
-                type: 'FARE',
-                status: 'COMPLETED',
-                grossAmount: null,
-              },
-              _sum: { amount: true },
-            })
+            where: {
+              ...where,
+              type: 'FARE',
+              status: 'COMPLETED',
+              grossAmount: null,
+            },
+            _sum: { amount: true },
+          })
           : Promise.resolve(null),
         canViewFinance ? getCommissionConfigRecord() : Promise.resolve(null),
       ]);
 
     const grossTotal = canViewFinance
       ? Number(
-          (
-            Number(fareAgg?._sum.grossAmount ?? 0) +
-            Number(legacyGrossAgg?._sum.amount ?? 0)
-          ).toFixed(2),
-        )
+        (
+          Number(fareAgg?._sum.grossAmount ?? 0) +
+          Number(legacyGrossAgg?._sum.amount ?? 0)
+        ).toFixed(2),
+      )
       : 0;
 
     res.json({
       ...(canViewFinance
         ? {
-            commissionSummary: {
-              commissionConfigured: Boolean(commissionConfig?.isConfigured),
-              grossTotal,
-              driverNetTotal: Number(fareAgg?._sum.amount ?? 0),
-              commissionTotal: Number(fareAgg?._sum.commissionAmount ?? 0),
-              addispayShareTotal: Number(fareAgg?._sum.addispayShareAmount ?? 0),
-              tarifpayShareTotal: Number(fareAgg?._sum.tarifpayShareAmount ?? 0),
-            },
-          }
+          commissionSummary: {
+            commissionConfigured: Boolean(commissionConfig?.isConfigured),
+            grossTotal,
+            driverNetTotal: Number(fareAgg?._sum.amount ?? 0),
+            commissionTotal: Number(fareAgg?._sum.commissionAmount ?? 0),
+            addispayShareTotal: Number(fareAgg?._sum.addispayShareAmount ?? 0),
+            tarifpayShareTotal: Number(fareAgg?._sum.tarifpayShareAmount ?? 0),
+          },
+        }
         : {}),
       transactions: transactions.map((tx) => {
         const serialized = serializeTransaction(tx);
@@ -1894,20 +1894,20 @@ adminRouter.get(
           ...serialized,
           ...(!canViewFinance
             ? {
-                amount: serialized.grossAmount ?? serialized.amount,
-                commissionAmount: undefined,
-                addispayShareAmount: undefined,
-                tarifpayShareAmount: undefined,
-                commissionPercentApplied: undefined,
-                addispaySharePercentApplied: undefined,
-                tarifpaySharePercentApplied: undefined,
-              }
+              amount: serialized.grossAmount ?? serialized.amount,
+              commissionAmount: undefined,
+              addispayShareAmount: undefined,
+              tarifpayShareAmount: undefined,
+              commissionPercentApplied: undefined,
+              addispaySharePercentApplied: undefined,
+              tarifpaySharePercentApplied: undefined,
+            }
             : {}),
           driver: tx.driver
             ? {
-                ...tx.driver,
-                phone: maskPhoneForRole(tx.driver.phone, req.adminRole) ?? '',
-              }
+              ...tx.driver,
+              phone: maskPhoneForRole(tx.driver.phone, req.adminRole) ?? '',
+            }
             : null,
         };
       }),
@@ -1936,9 +1936,9 @@ adminRouter.patch(
         ...serializeTransaction(updated),
         driver: updated.driver
           ? {
-              ...updated.driver,
-              phone: maskPhoneForRole(updated.driver.phone, req.adminRole) ?? '',
-            }
+            ...updated.driver,
+            phone: maskPhoneForRole(updated.driver.phone, req.adminRole) ?? '',
+          }
           : null,
       },
     });
@@ -2149,6 +2149,232 @@ adminRouter.get(
   }),
 );
 
+const systemSettingsUpdateSchema = z.object({
+  appName: z.string().trim().min(2).max(80),
+  supportEmail: z.string().trim().email('Enter a valid support email address.').max(160),
+  defaultLanguage: z.enum(['EN', 'AM']),
+  maintenanceMode: z.boolean(),
+  requireMfaForStaff: z.boolean(),
+  minPasswordLength: z.coerce.number().int().min(6).max(32),
+  maxFailedLoginAttempts: z.coerce.number().int().min(3).max(20),
+  sessionTimeoutMinutes: z.coerce.number().int().min(5).max(10080),
+  confirmPassword: z.string().optional(),
+});
+
+function serializeSystemSettings(
+  row?: {
+    appName: string;
+    supportEmail: string;
+    defaultLanguage: 'EN' | 'AM';
+    maintenanceMode: boolean;
+    requireMfaForStaff: boolean;
+    minPasswordLength: number;
+    maxFailedLoginAttempts: number;
+    sessionTimeoutMinutes: number;
+    updatedAt: Date;
+  } | null,
+) {
+  return {
+    appName: row?.appName ?? 'TarifPay',
+    supportEmail: row?.supportEmail ?? 'support@tarifpay.et',
+    defaultLanguage: row?.defaultLanguage ?? ('AM' as const),
+    maintenanceMode: row?.maintenanceMode ?? false,
+    requireMfaForStaff: row?.requireMfaForStaff ?? false,
+    minPasswordLength: row?.minPasswordLength ?? 8,
+    maxFailedLoginAttempts: row?.maxFailedLoginAttempts ?? 5,
+    sessionTimeoutMinutes: row?.sessionTimeoutMinutes ?? 480,
+    updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : null,
+  };
+}
+
+async function buildSystemStatusSnapshot() {
+  const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  let dbHealthy = false;
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    dbHealthy = true;
+  } catch {
+    dbHealthy = false;
+  }
+
+  const failedWebhooksLast24h = await prisma.auditLog.count({
+    where: {
+      action: { in: ['ADDISPAY_NOTIFY_FAILED', 'ADDISPAY_NOTIFY_IGNORED'] },
+      createdAt: { gte: since24h },
+    },
+  });
+
+  return {
+    integrations: {
+      addispayMode: env.ADDISPAY_MODE,
+      addispayConfigured: isAddisPayLiveConfigured(),
+      addispayBaseUrl: env.ADDISPAY_BASE_URL,
+      addispayNotifyUrl: env.ADDISPAY_NOTIFY_URL,
+      webhookSecretConfigured: false,
+    },
+    notifications: {
+      smsConfigured: Boolean(env.GEEZSMS_TOKEN),
+      smsProvider: 'GeezSMS v1',
+      smsSenderId: env.GEEZSMS_SENDER_ID || null,
+      pushConfigured: false,
+      realtimeDriverEvents: 'SSE (/api/v1/trips/events)',
+    },
+    health: {
+      apiHealthy: true,
+      dbHealthy,
+      failedWebhooksLast24h,
+      nodeEnv: env.NODE_ENV,
+    },
+    backups: {
+      provider: 'TiDB Cloud Serverless',
+      scheduleNote: 'Managed automated snapshots in TiDB Cloud console',
+      lastRestoreVerified: 'Not recorded in app (verify in TiDB Cloud)',
+    },
+  };
+}
+
+adminRouter.get(
+  '/system-settings',
+  requirePermission('SETTINGS_MANAGE'),
+  asyncHandler(async (_req, res) => {
+    const [row, status] = await Promise.all([
+      prisma.systemSetting.findUnique({ where: { id: 'default' } }),
+      buildSystemStatusSnapshot(),
+    ]);
+    res.json({
+      settings: serializeSystemSettings(row),
+      status,
+    });
+  }),
+);
+
+adminRouter.patch(
+  '/system-settings',
+  requirePermission('SETTINGS_MANAGE'),
+  asyncHandler(async (req, res) => {
+    const input = systemSettingsUpdateSchema.parse(req.body);
+    const existing = await prisma.systemSetting.findUnique({
+      where: { id: 'default' },
+    });
+    const current = serializeSystemSettings(existing);
+
+    const sensitiveChanged =
+      input.maintenanceMode !== current.maintenanceMode ||
+      input.requireMfaForStaff !== current.requireMfaForStaff;
+
+    if (sensitiveChanged) {
+      if (!input.confirmPassword || !input.confirmPassword.trim()) {
+        throw new HttpError(
+          400,
+          'Re-enter your password to confirm maintenance mode or MFA changes.',
+        );
+      }
+      const actor = await resolveCurrentAdminAccount(req);
+      if (!actor || !actor.isActive) {
+        throw new HttpError(401, 'System Admin account not found or inactive.');
+      }
+      const pwValid = await bcrypt.compare(
+        input.confirmPassword,
+        actor.passwordHash,
+      );
+      if (!pwValid) {
+        recordAuditLog({
+          actorType: 'ADMIN',
+          actorId: req.adminPhone ?? req.adminEmail,
+          action: 'SYSTEM_SETTINGS_AUTH_FAILED',
+          status: 'FAILURE',
+          req,
+          details: 'Invalid password confirmation for sensitive system setting change',
+        });
+        throw new HttpError(401, 'Incorrect password. No settings were changed.');
+      }
+    }
+
+    const saved = await prisma.systemSetting.upsert({
+      where: { id: 'default' },
+      create: {
+        id: 'default',
+        appName: input.appName,
+        supportEmail: input.supportEmail,
+        defaultLanguage: input.defaultLanguage,
+        maintenanceMode: input.maintenanceMode,
+        requireMfaForStaff: input.requireMfaForStaff,
+        minPasswordLength: input.minPasswordLength,
+        maxFailedLoginAttempts: input.maxFailedLoginAttempts,
+        sessionTimeoutMinutes: input.sessionTimeoutMinutes,
+        updatedById: req.adminId ?? null,
+      },
+      update: {
+        appName: input.appName,
+        supportEmail: input.supportEmail,
+        defaultLanguage: input.defaultLanguage,
+        maintenanceMode: input.maintenanceMode,
+        requireMfaForStaff: input.requireMfaForStaff,
+        minPasswordLength: input.minPasswordLength,
+        maxFailedLoginAttempts: input.maxFailedLoginAttempts,
+        sessionTimeoutMinutes: input.sessionTimeoutMinutes,
+        updatedById: req.adminId ?? null,
+      },
+    });
+
+    await recordAuditLog({
+      actorType: 'ADMIN',
+      actorId: req.adminPhone ?? req.adminEmail,
+      action: 'SYSTEM_SETTINGS_UPDATED',
+      status: 'SUCCESS',
+      req,
+      details: `app=${saved.appName} lang=${saved.defaultLanguage} maintenance=${saved.maintenanceMode} mfa=${saved.requireMfaForStaff} minPw=${saved.minPasswordLength} maxFail=${saved.maxFailedLoginAttempts} sessionMin=${saved.sessionTimeoutMinutes}`,
+    });
+
+    const status = await buildSystemStatusSnapshot();
+    res.json({
+      settings: serializeSystemSettings(saved),
+      status,
+    });
+  }),
+);
+
+adminRouter.post(
+  '/system-settings/test-addispay',
+  requirePermission('SETTINGS_MANAGE'),
+  asyncHandler(async (_req, res) => {
+    const baseUrl = env.ADDISPAY_BASE_URL.replace(/\/+$/, '');
+    const started = Date.now();
+    try {
+      const resp = await fetch(baseUrl, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(8000),
+      });
+      res.json({
+        reachable: true,
+        statusCode: resp.status,
+        latencyMs: Date.now() - started,
+        mode: env.ADDISPAY_MODE,
+        baseUrl,
+        message: `Connected to ${baseUrl} (HTTP ${resp.status}) in ${Date.now() - started}ms.`,
+      });
+    } catch (err) {
+      const causeCode =
+        err &&
+        typeof err === 'object' &&
+        'cause' in err &&
+        err.cause &&
+        typeof err.cause === 'object' &&
+        'code' in err.cause
+          ? String((err.cause as { code?: unknown }).code ?? '')
+          : '';
+      res.json({
+        reachable: false,
+        statusCode: null,
+        latencyMs: Date.now() - started,
+        mode: env.ADDISPAY_MODE,
+        baseUrl,
+        message: `Could not reach ${baseUrl}${causeCode ? ` (${causeCode})` : ''}.`,
+      });
+    }
+  }),
+);
+
 adminRouter.get(
   '/audit-logs',
   requirePermission('AUDIT_LOGS_VIEW'),
@@ -2262,71 +2488,99 @@ adminRouter.get(
 );
 
 // Commission Agreement & Withdrawal Rules (Stage b)
+async function getCommissionHistory() {
+  const logs = await prisma.auditLog.findMany({
+    where: { action: 'COMMISSION_CONFIG_UPDATED' },
+    orderBy: { createdAt: 'desc' },
+    take: 25,
+  });
+  return logs.map((l) => ({
+    id: l.id,
+    actorId: l.actorId,
+    status: l.status,
+    details: l.details,
+    createdAt: l.createdAt.toISOString(),
+  }));
+}
+
 adminRouter.get(
   '/commission-config',
-  requirePermission('WITHDRAWALS_RECONCILE', 'SETTINGS_MANAGE'),
+  requirePermission('FINANCIAL_SETTINGS_MANAGE'),
   asyncHandler(async (_req, res) => {
-    const config = await getCommissionConfigView();
-    res.json({ config });
+    const [config, history] = await Promise.all([
+      getCommissionConfigView(),
+      getCommissionHistory(),
+    ]);
+    res.json({ config, history });
   }),
 );
 
 const commissionConfigUpdateSchema = z.object({
   commissionPercent: z.union([z.number(), z.string()]),
-  addispaySharePercent: z.union([z.number(), z.string()]),
-  tarifpaySharePercent: z.union([z.number(), z.string()]),
+  addispaySharePercent: z.union([z.number(), z.string()]).optional(),
+  tarifpaySharePercent: z.union([z.number(), z.string()]).optional(),
   withdrawalsEnabled: z.boolean().default(false),
   minWithdrawalBirr: z.union([z.number(), z.string()]).default(50),
   maxWithdrawalBirr: z.union([z.number(), z.string()]).default(25000),
   dailyWithdrawalLimitBirr: z.union([z.number(), z.string()]).default(50000),
+  reason: z.string().trim().max(200).optional(),
 });
 
 adminRouter.patch(
   '/commission-config',
-  requirePermission('SETTINGS_MANAGE'),
+  requirePermission('FINANCIAL_SETTINGS_MANAGE'),
   asyncHandler(async (req, res) => {
     const parsed = commissionConfigUpdateSchema.parse(req.body);
     const validated = validateCommissionInput(parsed);
     const existing = await getCommissionConfigRecord();
 
+    const prevSummary = existing
+      ? `rate=${Number(existing.commissionPercent).toFixed(2)}% min=${Number(existing.minWithdrawalBirr).toFixed(2)} max=${Number(existing.maxWithdrawalBirr).toFixed(2)} daily=${Number(existing.dailyWithdrawalLimitBirr).toFixed(2)} withdrawals=${existing.withdrawalsEnabled}`
+      : 'unconfigured';
+
     const saved = existing
       ? await prisma.commissionConfig.update({
-          where: { id: existing.id },
-          data: {
-            isConfigured: true,
-            ...validated,
-            updatedById: req.adminId ?? null,
+        where: { id: existing.id },
+        data: {
+          isConfigured: true,
+          ...validated,
+          updatedById: req.adminId ?? null,
+        },
+        include: {
+          updatedBy: {
+            select: { id: true, fullName: true, phone: true },
           },
-          include: {
-            updatedBy: {
-              select: { id: true, fullName: true, phone: true },
-            },
-          },
-        })
+        },
+      })
       : await prisma.commissionConfig.create({
-          data: {
-            isConfigured: true,
-            ...validated,
-            updatedById: req.adminId ?? null,
+        data: {
+          isConfigured: true,
+          ...validated,
+          updatedById: req.adminId ?? null,
+        },
+        include: {
+          updatedBy: {
+            select: { id: true, fullName: true, phone: true },
           },
-          include: {
-            updatedBy: {
-              select: { id: true, fullName: true, phone: true },
-            },
-          },
-        });
+        },
+      });
 
-    recordAuditLog({
+    const nextSummary = `rate=${validated.commissionPercent.toFixed(2)}% min=${validated.minWithdrawalBirr.toFixed(2)} max=${validated.maxWithdrawalBirr.toFixed(2)} daily=${validated.dailyWithdrawalLimitBirr.toFixed(2)} withdrawals=${validated.withdrawalsEnabled}`;
+    const reasonText = parsed.reason ? ` | reason=${parsed.reason}` : '';
+
+    await recordAuditLog({
       actorType: 'ADMIN',
       actorId: req.adminPhone ?? req.adminEmail,
       action: 'COMMISSION_CONFIG_UPDATED',
       status: 'SUCCESS',
       req,
-      details: `rate=${validated.commissionPercent.toFixed(2)}% addispay=${validated.addispaySharePercent.toFixed(2)}% tarifpay=${validated.tarifpaySharePercent.toFixed(2)}% withdrawalsEnabled=${validated.withdrawalsEnabled}`,
+      details: `${prevSummary} -> ${nextSummary}${reasonText}`.slice(0, 495),
     });
 
+    const history = await getCommissionHistory();
     res.json({
       config: serializeCommissionConfig(saved),
+      history,
     });
   }),
 );

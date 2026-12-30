@@ -13,63 +13,31 @@ import {
   Trophy,
 } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { toast } from '../../components/ToastProvider';
 import { CampaignBannersManager } from '../../components/admin/CampaignBannersManager';
 import { EthiopianDatePicker } from '../../components/admin/EthiopianDatePicker';
-import { adminApiRequest, formatAddisDate } from '../../lib/api';
+import { formatAddisDate } from '../../lib/api';
 import {
   addisDateTimeLocalToIso,
   getAddisDateTimeLocal,
   isoToAddisDateTimeLocal,
 } from '../../lib/ethiopianCalendar';
+import {
+  useGetAdminCampaignEntriesQuery,
+  useGetAdminCampaignOverviewQuery,
+  useGetAdminCampaignReportQuery,
+  useGetAdminCampaignsQuery,
+  useRunCampaignActionMutation,
+  useSaveAdminCampaignMutation,
+} from '../../store/api/tarifpayApi';
 import type {
-  AdminCampaignEntryItem,
   AdminCampaignItem,
-  AdminCampaignOverview,
   CampaignEntryStatus,
   Lang,
   StaffPermission,
 } from '../../types';
 
 type SubTab = 'campaigns' | 'banners' | 'entries' | 'draws' | 'reports';
-
-interface CampaignReportResponse {
-  campaign: AdminCampaignItem;
-  entryIssuanceReport: Array<{
-    participantType: string;
-    status: string;
-    _count: { id: number };
-  }>;
-  dailyEntryGeneration: Array<{
-    day: string;
-    participantType: string;
-    total: number;
-  }>;
-  passengerParticipationReport: {
-    uniquePassengers: number;
-    totalEntries: number;
-  };
-  driverParticipationReport: {
-    uniqueDrivers: number;
-    totalEntries: number;
-  };
-  invalidatedEntryReport: Array<{
-    publicEntryNumber: string;
-    participantType: string;
-    paymentReference: string | null;
-    tripReference: string | null;
-    invalidationReason: string | null;
-    invalidatedAt: string | null;
-  }>;
-  auditLogs: Array<{
-    id: string;
-    adminEmail: string;
-    action: string;
-    entityType: string;
-    entityId: string | null;
-    reason: string | null;
-    createdAt: string;
-  }>;
-}
 
 export function CampaignsPage({
   lang = 'en',
@@ -87,12 +55,7 @@ export function CampaignsPage({
       ? 'reports'
       : 'campaigns',
   );
-  const [overview, setOverview] = useState<AdminCampaignOverview | null>(null);
-  const [campaigns, setCampaigns] = useState<AdminCampaignItem[]>([]);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<{ text: string; ok: boolean } | null>(null);
 
   // Create / Edit modal state
   const [formOpen, setFormOpen] = useState(false);
@@ -119,12 +82,10 @@ export function CampaignsPage({
   const [activateNow, setActivateNow] = useState(false);
 
   // Entries view state
-  const [entries, setEntries] = useState<AdminCampaignEntryItem[]>([]);
   const [entryTypeFilter, setEntryTypeFilter] = useState<'ALL' | 'PASSENGER' | 'DRIVER'>('ALL');
   const [entryStatusFilter, setEntryStatusFilter] = useState<'ALL' | CampaignEntryStatus>('ALL');
   const [entrySearch, setEntrySearch] = useState('');
   const [entryPage, setEntryPage] = useState(1);
-  const [entryTotalPages, setEntryTotalPages] = useState(1);
 
   // Draw controls
   const [reserveCount, setReserveCount] = useState('2');
@@ -132,86 +93,88 @@ export function CampaignsPage({
   const [repeatReason, setRepeatReason] = useState('');
   const [repeatAuthRef, setRepeatAuthRef] = useState('');
 
-  // Report state
-  const [report, setReport] = useState<CampaignReportResponse | null>(null);
-
   const notify = useCallback((text: string, ok = true) => {
-    setBanner({ text, ok });
+    if (ok) {
+      toast.success(text);
+    } else {
+      toast.error(text);
+    }
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [ov, list] = await Promise.all([
-        adminApiRequest<AdminCampaignOverview>('/admin/campaigns/overview'),
-        adminApiRequest<{ campaigns: AdminCampaignItem[] }>('/admin/campaigns'),
-      ]);
-      setOverview(ov);
-      setCampaigns(list.campaigns);
-      if (!selectedCampaignId && list.campaigns.length > 0) {
-        setSelectedCampaignId(list.campaigns[0].id);
-      }
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load campaigns.', false);
-    } finally {
-      setLoading(false);
-    }
-  }, [notify, selectedCampaignId]);
+  const {
+    data: overview = null,
+    isFetching: overviewFetching,
+    error: overviewError,
+    refetch: refetchOverview,
+  } = useGetAdminCampaignOverviewQuery();
+  const {
+    data: campaignsRes,
+    isFetching: campaignsFetching,
+    error: campaignsError,
+    refetch: refetchCampaigns,
+  } = useGetAdminCampaignsQuery();
+
+  const campaigns = campaignsRes?.campaigns ?? [];
+  const loading = overviewFetching || campaignsFetching;
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
-
-  const loadEntries = useCallback(async () => {
-    if (!selectedCampaignId) {
-      setEntries([]);
-      return;
+    if (!selectedCampaignId && campaigns.length > 0) {
+      setSelectedCampaignId(campaigns[0].id);
     }
-    const qs = new URLSearchParams({
-      page: String(entryPage),
-      limit: '25',
-    });
-    if (entryTypeFilter !== 'ALL') qs.set('participantType', entryTypeFilter);
-    if (entryStatusFilter !== 'ALL') qs.set('status', entryStatusFilter);
-    if (entrySearch.trim()) qs.set('search', entrySearch.trim());
-    try {
-      const res = await adminApiRequest<{
-        entries: AdminCampaignEntryItem[];
-        pagination: { totalPages: number };
-      }>(`/admin/campaigns/${selectedCampaignId}/entries?${qs.toString()}`);
-      setEntries(res.entries);
-      setEntryTotalPages(res.pagination.totalPages);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load entries.', false);
-    }
-  }, [entryPage, entrySearch, entryStatusFilter, entryTypeFilter, notify, selectedCampaignId]);
+  }, [campaigns, selectedCampaignId]);
 
   useEffect(() => {
-    if (subTab === 'entries') {
-      void loadEntries();
+    const err = overviewError ?? campaignsError;
+    if (err && 'message' in err && err.message) {
+      notify(err.message, false);
     }
-  }, [subTab, loadEntries]);
+  }, [overviewError, campaignsError, notify]);
 
-  const loadReport = useCallback(async () => {
-    if (!selectedCampaignId) {
-      setReport(null);
-      return;
-    }
-    try {
-      const res = await adminApiRequest<CampaignReportResponse>(
-        `/admin/campaigns/${selectedCampaignId}/reports`,
-      );
-      setReport(res);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load report.', false);
-    }
-  }, [notify, selectedCampaignId]);
+  const {
+    data: entriesRes,
+    error: entriesError,
+  } = useGetAdminCampaignEntriesQuery(
+    {
+      campaignId: selectedCampaignId,
+      participantType: entryTypeFilter,
+      status: entryStatusFilter,
+      search: entrySearch,
+      page: entryPage,
+    },
+    { skip: subTab !== 'entries' || !selectedCampaignId },
+  );
+
+  const entries = entriesRes?.entries ?? [];
+  const entryTotalPages = entriesRes?.pagination.totalPages ?? 1;
 
   useEffect(() => {
-    if (subTab === 'reports') {
-      void loadReport();
+    if (entriesError && 'message' in entriesError && entriesError.message) {
+      notify(entriesError.message, false);
     }
-  }, [subTab, loadReport]);
+  }, [entriesError, notify]);
+
+  const {
+    data: report = null,
+    error: reportError,
+  } = useGetAdminCampaignReportQuery(selectedCampaignId, {
+    skip: subTab !== 'reports' || !selectedCampaignId,
+  });
+
+  useEffect(() => {
+    if (reportError && 'message' in reportError && reportError.message) {
+      notify(reportError.message, false);
+    }
+  }, [reportError, notify]);
+
+  const [saveCampaignMut, { isLoading: savingCampaign }] =
+    useSaveAdminCampaignMutation();
+  const [runCampaignActionMut, { isLoading: runningAction }] =
+    useRunCampaignActionMutation();
+  const busy = savingCampaign || runningAction;
+
+  async function loadAll() {
+    await Promise.all([refetchOverview(), refetchCampaigns()]);
+  }
 
   function openCreateForm() {
     setEditingDraft(null);
@@ -261,7 +224,6 @@ export function CampaignsPage({
 
   async function handleSaveCampaign(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
     try {
       const payload = {
         name: name.trim(),
@@ -285,41 +247,37 @@ export function CampaignsPage({
       };
 
       if (editingDraft) {
-        await adminApiRequest(`/admin/campaigns/${editingDraft.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
+        await saveCampaignMut({ id: editingDraft.id, body: payload }).unwrap();
         notify(`Draft campaign ${payload.code} updated.`);
       } else {
-        const res = await adminApiRequest<{ campaign: AdminCampaignItem }>(
-          '/admin/campaigns',
-          {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          },
-        );
+        const res = await saveCampaignMut({ body: payload }).unwrap();
         setSelectedCampaignId(res.campaign.id);
         notify(`Campaign ${payload.code} created in DRAFT status.`);
       }
       setFormOpen(false);
-      await loadAll();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to save campaign.', false);
-    } finally {
-      setBusy(false);
+      notify(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to save campaign.',
+        false,
+      );
     }
   }
 
   async function runAction(label: string, fn: () => Promise<unknown>) {
-    setBusy(true);
     try {
       await fn();
       notify(label);
-      await loadAll();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Action failed.', false);
-    } finally {
-      setBusy(false);
+      notify(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : err instanceof Error
+            ? err.message
+            : 'Action failed.',
+        false,
+      );
     }
   }
 
@@ -327,16 +285,17 @@ export function CampaignsPage({
     e.preventDefault();
     if (!approveTarget) return;
     await runAction(`Campaign ${approveTarget.code} approved.`, async () => {
-      await adminApiRequest(`/admin/campaigns/${approveTarget.id}/approve`, {
+      await runCampaignActionMut({
+        url: `/admin/campaigns/${approveTarget.id}/approve`,
         method: 'POST',
-        body: JSON.stringify({
+        body: {
           approvalReference: approvalRef.trim(),
           approvingAuthority: approvingAuthority.trim(),
           approvalNotes: approvalNotes.trim() || null,
           legalAuthorizationConfirmed: legalConfirmed,
           activateImmediately: activateNow,
-        }),
-      });
+        },
+      }).unwrap();
       setApproveTarget(null);
       setApprovalRef('');
       setApprovingAuthority('');
@@ -378,25 +337,6 @@ export function CampaignsPage({
           )}
         </div>
       </div>
-
-      {banner && (
-        <div
-          className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-xs font-bold ${
-            banner.ok
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
-          }`}
-        >
-          <span>{banner.text}</span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="text-[11px] underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Overview Stats */}
       {overview && (
@@ -518,9 +458,10 @@ export function CampaignsPage({
                         disabled={busy}
                         onClick={() =>
                           void runAction(`Submitted ${c.code} for approval.`, () =>
-                            adminApiRequest(`/admin/campaigns/${c.id}/submit-approval`, {
+                            runCampaignActionMut({
+                              url: `/admin/campaigns/${c.id}/submit-approval`,
                               method: 'POST',
-                            }),
+                            }).unwrap(),
                           )
                         }
                         className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
@@ -546,9 +487,10 @@ export function CampaignsPage({
                           disabled={busy}
                           onClick={() =>
                             void runAction(`Activated ${c.code}.`, () =>
-                              adminApiRequest(`/admin/campaigns/${c.id}/activate`, {
+                              runCampaignActionMut({
+                                url: `/admin/campaigns/${c.id}/activate`,
                                 method: 'POST',
-                              }),
+                              }).unwrap(),
                             )
                           }
                           className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
@@ -563,9 +505,10 @@ export function CampaignsPage({
                           disabled={busy}
                           onClick={() =>
                             void runAction(`Closed ${c.code}.`, () =>
-                              adminApiRequest(`/admin/campaigns/${c.id}/close`, {
+                              runCampaignActionMut({
+                                url: `/admin/campaigns/${c.id}/close`,
                                 method: 'POST',
-                              }),
+                              }).unwrap(),
                             )
                           }
                           className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
@@ -579,9 +522,10 @@ export function CampaignsPage({
                         disabled={busy}
                         onClick={() =>
                           void runAction(`Completed ${c.code}.`, () =>
-                            adminApiRequest(`/admin/campaigns/${c.id}/complete`, {
+                            runCampaignActionMut({
+                              url: `/admin/campaigns/${c.id}/complete`,
                               method: 'POST',
-                            }),
+                            }).unwrap(),
                           )
                         }
                         className="rounded-xl bg-[#0B2239] px-3 py-1.5 text-xs font-bold text-white"
@@ -788,9 +732,10 @@ export function CampaignsPage({
                 disabled={busy || selectedCampaign.status !== 'CLOSED'}
                 onClick={() =>
                   void runAction('Entries reconciled.', () =>
-                    adminApiRequest(`/admin/campaigns/${selectedCampaign.id}/reconcile`, {
+                    runCampaignActionMut({
+                      url: `/admin/campaigns/${selectedCampaign.id}/reconcile`,
                       method: 'POST',
-                    }),
+                    }).unwrap(),
                   )
                 }
                 className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold disabled:opacity-40"
@@ -802,13 +747,14 @@ export function CampaignsPage({
                 disabled={busy || selectedCampaign.status !== 'CLOSED'}
                 onClick={() =>
                   void runAction('Passenger pool frozen.', () =>
-                    adminApiRequest(`/admin/campaigns/${selectedCampaign.id}/freeze`, {
+                    runCampaignActionMut({
+                      url: `/admin/campaigns/${selectedCampaign.id}/freeze`,
                       method: 'POST',
-                      body: JSON.stringify({
+                      body: {
                         participantType: 'PASSENGER',
                         reserveCount: Number(reserveCount) || 2,
-                      }),
-                    }),
+                      },
+                    }).unwrap(),
                   )
                 }
                 className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"
@@ -820,13 +766,14 @@ export function CampaignsPage({
                 disabled={busy || selectedCampaign.status !== 'CLOSED'}
                 onClick={() =>
                   void runAction('Driver pool frozen.', () =>
-                    adminApiRequest(`/admin/campaigns/${selectedCampaign.id}/freeze`, {
+                    runCampaignActionMut({
+                      url: `/admin/campaigns/${selectedCampaign.id}/freeze`,
                       method: 'POST',
-                      body: JSON.stringify({
+                      body: {
                         participantType: 'DRIVER',
                         reserveCount: Number(reserveCount) || 2,
-                      }),
-                    }),
+                      },
+                    }).unwrap(),
                   )
                 }
                 className="rounded-xl bg-[#0B2239] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40"
@@ -870,10 +817,11 @@ export function CampaignsPage({
                       disabled={busy}
                       onClick={() =>
                         void runAction(`${draw.participantType} draw executed.`, () =>
-                          adminApiRequest(`/admin/campaigns/draws/${draw.id}/execute`, {
+                          runCampaignActionMut({
+                            url: `/admin/campaigns/draws/${draw.id}/execute`,
                             method: 'POST',
-                            body: JSON.stringify({}),
-                          }),
+                            body: {},
+                          }).unwrap(),
                         )
                       }
                       className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
@@ -936,13 +884,14 @@ export function CampaignsPage({
                           disabled={busy}
                           onClick={() =>
                             void runAction('Winner marked VERIFIED.', () =>
-                              adminApiRequest(`/admin/campaigns/winners/${w.id}/verify`, {
+                              runCampaignActionMut({
+                                url: `/admin/campaigns/winners/${w.id}/verify`,
                                 method: 'PATCH',
-                                body: JSON.stringify({
+                                body: {
                                   verificationStatus: 'VERIFIED',
                                   verificationNotes: 'Verified by Super Admin',
-                                }),
-                              }),
+                                },
+                              }).unwrap(),
                             )
                           }
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
@@ -954,13 +903,14 @@ export function CampaignsPage({
                           disabled={busy}
                           onClick={() =>
                             void runAction('Winner disqualified.', () =>
-                              adminApiRequest(`/admin/campaigns/winners/${w.id}/verify`, {
+                              runCampaignActionMut({
+                                url: `/admin/campaigns/winners/${w.id}/verify`,
                                 method: 'PATCH',
-                                body: JSON.stringify({
+                                body: {
                                   verificationStatus: 'DISQUALIFIED',
                                   verificationNotes: 'Disqualified during verification review',
-                                }),
-                              }),
+                                },
+                              }).unwrap(),
                             )
                           }
                           className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700"
@@ -974,16 +924,14 @@ export function CampaignsPage({
                               disabled={busy}
                               onClick={() =>
                                 void runAction('Prize handover recorded.', () =>
-                                  adminApiRequest(
-                                    `/admin/campaigns/winners/${w.id}/handover`,
-                                    {
-                                      method: 'PATCH',
-                                      body: JSON.stringify({
-                                        awardStatus: 'HANDED_OVER',
-                                        handoverNotes: 'Prize handed over cleanly',
-                                      }),
+                                  runCampaignActionMut({
+                                    url: `/admin/campaigns/winners/${w.id}/handover`,
+                                    method: 'PATCH',
+                                    body: {
+                                      awardStatus: 'HANDED_OVER',
+                                      handoverNotes: 'Prize handed over cleanly',
                                     },
-                                  ),
+                                  }).unwrap(),
                                 )
                               }
                               className="inline-flex items-center gap-1 rounded-lg bg-[#FDB82B] px-2.5 py-1 text-[11px] font-extrabold text-[#2B1D00]"
@@ -1305,17 +1253,15 @@ export function CampaignsPage({
             onSubmit={async (e) => {
               e.preventDefault();
               await runAction('Original draw preserved; new draw pool frozen.', async () => {
-                await adminApiRequest(
-                  `/admin/campaigns/draws/${repeatTargetDrawId}/repeat`,
-                  {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      reason: repeatReason.trim(),
-                      authorizationRef: repeatAuthRef.trim(),
-                      reserveCount: Number(reserveCount) || 2,
-                    }),
+                await runCampaignActionMut({
+                  url: `/admin/campaigns/draws/${repeatTargetDrawId}/repeat`,
+                  method: 'POST',
+                  body: {
+                    reason: repeatReason.trim(),
+                    authorizationRef: repeatAuthRef.trim(),
+                    reserveCount: Number(reserveCount) || 2,
                   },
-                );
+                }).unwrap();
                 setRepeatTargetDrawId(null);
                 setRepeatReason('');
                 setRepeatAuthRef('');

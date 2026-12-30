@@ -196,3 +196,178 @@
     transform: none !important;
   }
 }
+
+/* Scoped Dark Theme strictly for the Staff Portal (.tp-portal-shell) — never affects Public Landing */
+.tp-portal-shell[data-portal-theme="dark"] {
+  color-scheme: dark;
+  background-color: #0b1526;
+  color: #e2e8f0;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-white,
+.tp-portal-shell[data-portal-theme="dark"] .bg-white\/95,
+.tp-portal-shell[data-portal-theme="dark"] .bg-white\/90 {
+  background-color: #111e35;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-slate-50,
+.tp-portal-shell[data-portal-theme="dark"] .bg-slate-50\/70,
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#F7F9FC\] {
+  background-color: #0e192d;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-slate-100,
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#eef1f6\],
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#EEF1F6\] {
+  background-color: #192945;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-amber-50,
+.tp-portal-shell[data-portal-theme="dark"] .bg-amber-50\/70,
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#fff9e8\],
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#FFF6DD\] {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.22);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-emerald-50,
+.tp-portal-shell[data-portal-theme="dark"] .bg-emerald-50\/70,
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#e9fbf3\] {
+  background-color: rgba(16, 185, 129, 0.15);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.24);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.15);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-rose-100 {
+  background-color: rgba(244, 63, 94, 0.24);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-sky-100,
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#f0f7ff\] {
+  background-color: rgba(56, 189, 248, 0.14);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-purple-100 {
+  background-color: rgba(168, 85, 247, 0.2);
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-slate-900,
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#0B2239\],
+.tp-portal-shell[data-portal-theme="dark"] .text-slate-800 {
+  color: #f1f5f9;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-slate-700,
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#355477\],
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#23476d\] {
+  color: #cbd5e1;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-slate-600,
+.tp-portal-shell[data-portal-theme="dark"] .text-slate-500,
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#5F6B7D\],
+.tp-portal-shell[data-portal-theme="dark"] .text-slate-400 {
+  color: #94a3b8;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-amber-900,
+.tp-portal-shell[data-portal-theme="dark"] .text-amber-950,
+.tp-portal-shell[data-portal-theme="dark"] .text-amber-800,
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#805000\],
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#b97900\] {
+  color: #fcd34d;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-emerald-800,
+.tp-portal-shell[data-portal-theme="dark"] .text-emerald-700,
+.tp-portal-shell[data-portal-theme="dark"] .text-\[\#07865d\] {
+  color: #34d399;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-rose-800,
+.tp-portal-shell[data-portal-theme="dark"] .text-rose-700 {
+  color: #fda4af;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-sky-800 {
+  color: #7dd3fc;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .text-purple-800,
+.tp-portal-shell[data-portal-theme="dark"] .text-purple-900 {
+  color: #d8b4fe;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#0B2239\]:not(header) {
+  background-color: #1c3963;
+  color: #ffffff;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#FDB82B\],
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#ffbd2e\],
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#FDB82B\] *,
+.tp-portal-shell[data-portal-theme="dark"] .bg-\[\#ffbd2e\] * {
+  color: #2b1d00;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .border-slate-200,
+.tp-portal-shell[data-portal-theme="dark"] .border-slate-100,
+.tp-portal-shell[data-portal-theme="dark"] .border-slate-300,
+.tp-portal-shell[data-portal-theme="dark"] .border-\[\#E5E9F0\],
+.tp-portal-shell[data-portal-theme="dark"] .border-\[\#CBD3DF\],
+.tp-portal-shell[data-portal-theme="dark"] .border-\[\#d9eaff\],
+.tp-portal-shell[data-portal-theme="dark"] .border-\[\#f5df9e\],
+.tp-portal-shell[data-portal-theme="dark"] .border-\[\#f1d98e\],
+.tp-portal-shell[data-portal-theme="dark"] .divide-slate-100 > :not(:last-child),
+.tp-portal-shell[data-portal-theme="dark"] .divide-\[\#E5E9F0\] > :not(:last-child) {
+  border-color: #243654;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.tp-portal-shell[data-portal-theme="dark"] select,
+.tp-portal-shell[data-portal-theme="dark"] textarea {
+  background-color: #0b1526;
+  color: #f1f5f9;
+  border-color: #2d4469;
+}
+
+.tp-portal-shell[data-portal-theme="dark"] .hover\:bg-slate-50:hover,
+.tp-portal-shell[data-portal-theme="dark"] .hover\:bg-slate-50\/70:hover,
+.tp-portal-shell[data-portal-theme="dark"] .hover\:bg-slate-100:hover {
+  background-color: #192b49;
+}
+
+@keyframes tpToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, -6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tpToastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-\[tpToastIn_220ms_cubic-bezier\(0\.16\,1\,0\.3\,1\)\] {
+    animation: none !important;
+  }
+}

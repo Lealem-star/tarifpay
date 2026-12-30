@@ -8,20 +8,25 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
-import { EthiopianDatePicker } from './EthiopianDatePicker';
-import { adminApiRequest, formatAddisDate } from '../../lib/api';
+import { ChangeEvent, FormEvent, useState } from 'react';
+import { formatAddisDate } from '../../lib/api';
 import {
   addisDateTimeLocalToIso,
   getAddisDateTimeLocal,
   isoToAddisDateTimeLocal,
 } from '../../lib/ethiopianCalendar';
+import {
+  useDeleteAdminCampaignBannerMutation,
+  useGetAdminCampaignBannersQuery,
+  useSaveAdminCampaignBannerMutation,
+} from '../../store/api/tarifpayApi';
 import type {
   AdminCampaignBannerItem,
   BannerButtonAction,
   BannerDisplayMode,
   Lang,
 } from '../../types';
+import { EthiopianDatePicker } from './EthiopianDatePicker';
 
 interface CampaignBannersManagerProps {
   lang?: Lang;
@@ -115,9 +120,15 @@ export function CampaignBannersManager({
   canManage,
   onNotify,
 }: CampaignBannersManagerProps) {
-  const [banners, setBanners] = useState<AdminCampaignBannerItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const { data: bannersData, isFetching: loading } =
+    useGetAdminCampaignBannersQuery();
+  const [saveBanner, { isLoading: savingBanner }] =
+    useSaveAdminCampaignBannerMutation();
+  const [deleteBanner, { isLoading: deletingBanner }] =
+    useDeleteAdminCampaignBannerMutation();
+
+  const banners = bannersData?.banners ?? [];
+  const busy = savingBanner || deletingBanner;
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AdminCampaignBannerItem | null>(null);
@@ -134,27 +145,6 @@ export function CampaignBannersManager({
   const [durationSeconds, setDurationSeconds] = useState('5');
   const [sortOrder, setSortOrder] = useState('0');
   const [isActive, setIsActive] = useState(true);
-
-  const loadBanners = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await adminApiRequest<{ banners: AdminCampaignBannerItem[] }>(
-        '/admin/campaigns/banners',
-      );
-      setBanners(res.banners);
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Failed to load landing banners.',
-        false,
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [onNotify]);
-
-  useEffect(() => {
-    void loadBanners();
-  }, [loadBanners]);
 
   function openCreate() {
     setEditing(null);
@@ -212,7 +202,6 @@ export function CampaignBannersManager({
       return;
     }
 
-    setBusy(true);
     try {
       const payload = {
         titleEn: titleEn.trim(),
@@ -235,64 +224,51 @@ export function CampaignBannersManager({
       };
 
       if (editing) {
-        await adminApiRequest(`/admin/campaigns/banners/${editing.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
+        await saveBanner({ id: editing.id, body: payload }).unwrap();
         onNotify('Banner updated successfully.');
       } else {
-        await adminApiRequest('/admin/campaigns/banners', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
+        await saveBanner({ body: payload }).unwrap();
         onNotify('Banner uploaded and saved.');
       }
       setModalOpen(false);
-      await loadBanners();
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'Failed to save banner.',
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to save banner.',
         false,
       );
-    } finally {
-      setBusy(false);
     }
   }
 
   async function handleToggleActive(b: AdminCampaignBannerItem) {
-    setBusy(true);
     try {
-      await adminApiRequest(`/admin/campaigns/banners/${b.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isActive: !b.isActive }),
-      });
+      await saveBanner({
+        id: b.id,
+        body: { isActive: !b.isActive },
+      }).unwrap();
       onNotify(b.isActive ? 'Banner paused.' : 'Banner activated.');
-      await loadBanners();
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'Failed to toggle banner.',
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to toggle banner.',
         false,
       );
-    } finally {
-      setBusy(false);
     }
   }
 
   async function handleDelete(b: AdminCampaignBannerItem) {
-    setBusy(true);
     try {
-      await adminApiRequest(`/admin/campaigns/banners/${b.id}`, {
-        method: 'DELETE',
-      });
+      await deleteBanner(b.id).unwrap();
       onNotify('Banner deleted.');
-      await loadBanners();
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'Failed to delete banner.',
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to delete banner.',
         false,
       );
-    } finally {
-      setBusy(false);
     }
   }
 

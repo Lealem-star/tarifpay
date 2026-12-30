@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CarFront,
@@ -14,7 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { PublicNavbar, type PublicNavId } from '../components/PublicNavbar';
-import { apiRequest } from '../lib/api';
+import {
+  useGetActiveCampaignQuery,
+  useGetPublicBannersQuery,
+  type PublicCampaignResponse,
+} from '../store/api/tarifpayApi';
 import type { Lang, PublicBannerItem } from '../types';
 
 export interface LandingPageProps {
@@ -27,29 +31,6 @@ export interface LandingPageProps {
   onOpenTerms: () => void;
   onOpenPrivacy: () => void;
   onOpenDeleteAccount: () => void;
-}
-
-interface CampaignPrizeSummary {
-  participantType: 'PASSENGER' | 'DRIVER';
-  prizeName: string;
-  prizeDescription?: string | null;
-}
-
-interface PublicCampaignSummary {
-  id: string;
-  name: string;
-  code: string;
-  description?: string | null;
-  status: string;
-  startDate: string;
-  endDate: string;
-  durationDays?: number;
-  prizes?: CampaignPrizeSummary[];
-}
-
-interface PublicCampaignResponse {
-  activeCampaign: PublicCampaignSummary | null;
-  latestClosedCampaign?: PublicCampaignSummary | null;
 }
 
 const BASE = import.meta.env.BASE_URL;
@@ -269,7 +250,10 @@ export function LandingPage({
   const isAm = lang === 'am';
   const [activeNavId, setActiveNavId] = useState<PublicNavId>('hero');
   const [infoModal, setInfoModal] = useState<'driver' | null>(null);
-  const [campaignData, setCampaignData] = useState<PublicCampaignResponse | null>(null);
+
+  const { data: rawBanners } = useGetPublicBannersQuery();
+  const { data: activeCampaignRes } = useGetActiveCampaignQuery();
+  const campaignData: PublicCampaignResponse | null = activeCampaignRes ?? null;
 
   const featuresReveal = useRevealOnce<HTMLElement>();
   const howItWorksReveal = useRevealOnce<HTMLElement>();
@@ -279,7 +263,6 @@ export function LandingPage({
   const downloadReveal = useRevealOnce<HTMLElement>();
 
   const [loadedSlideIds, setLoadedSlideIds] = useState<string[]>([]);
-  const [apiBanners, setApiBanners] = useState<BannerSlide[] | null>(null);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [slideDirection, setSlideDirection] = useState<'next' | 'prev'>('next');
   const [slideEpochs, setSlideEpochs] = useState<Record<string, number>>({});
@@ -298,26 +281,15 @@ export function LandingPage({
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    apiRequest<{ banners: PublicBannerItem[] }>('/campaigns/banners')
-      .then((res) => {
-        if (!active) return;
-        const mapped = Array.isArray(res?.banners)
-          ? res.banners.map(mapApiBannerToSlide)
-          : [];
-        setApiBanners(mapped);
-      })
-      .catch(() => {
-        if (active) setApiBanners([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const apiBanners = useMemo(
+    () => (rawBanners ? rawBanners.map(mapApiBannerToSlide) : null),
+    [rawBanners],
+  );
 
-  const sourceSlides =
-    apiBanners && apiBanners.length > 0 ? apiBanners : BANNER_SLIDES;
+  const sourceSlides = useMemo(
+    () => (apiBanners && apiBanners.length > 0 ? apiBanners : BANNER_SLIDES),
+    [apiBanners],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -392,20 +364,6 @@ export function LandingPage({
     isBannerFocused,
     reduceMotion,
   ]);
-
-  useEffect(() => {
-    let active = true;
-    apiRequest<PublicCampaignResponse>('/campaigns/active')
-      .then((res) => {
-        if (active) setCampaignData(res);
-      })
-      .catch(() => {
-        if (active) setCampaignData(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;

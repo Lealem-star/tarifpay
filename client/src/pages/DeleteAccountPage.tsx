@@ -1,5 +1,6 @@
-import { ArrowLeft, CheckCircle2, Languages } from 'lucide-react';
+import { ArrowLeft, Languages } from 'lucide-react';
 import { FormEvent, useState } from 'react';
+import { toast } from '../components/ToastProvider';
 import { apiRequest, LOGO_SRC } from '../lib/api';
 import type { Lang } from '../types';
 
@@ -27,19 +28,15 @@ export function DeleteAccountPage({
   const [phone, setPhone] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [submittedMsg, setSubmittedMsg] = useState<string | null>(null);
 
   const isAm = lang === 'am';
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setSubmittedMsg(null);
 
     const digits = phone.replace(/\D/g, '').replace(/^(251|0)/, '');
     if (!/^[97]\d{8}$/.test(digits)) {
-      setError(
+      toast.warning(
         isAm
           ? 'ትክክለኛ የኢትዮጵያ ስልክ ቁጥር ያስገቡ (09xxxxxxxx ወይም 07xxxxxxxx)።'
           : 'Enter a valid registered phone number (09xxxxxxxx or 07xxxxxxxx).',
@@ -59,7 +56,7 @@ export function DeleteAccountPage({
           }),
         },
       );
-      setSubmittedMsg(
+      toast.success(
         isAm
           ? 'የመለያ መሰረዝ ጥያቄዎ ተመዝግቧል። መገለጫዎ በ30 የስራ ቀናት ውስጥ ይሰረዛል ወይም ማንነቱ ይደበቃል።'
           : res.message,
@@ -67,7 +64,7 @@ export function DeleteAccountPage({
       setPhone('');
       setReason('');
     } catch (err) {
-      setError(
+      toast.error(
         err instanceof Error
           ? err.message
           : 'Could not submit deletion request. Please try again.',
@@ -188,19 +185,6 @@ export function DeleteAccountPage({
             onSubmit={handleSubmit}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
           >
-            {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
-                {error}
-              </div>
-            )}
-
-            {submittedMsg && (
-              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                <span>{submittedMsg}</span>
-              </div>
-            )}
-
             <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-700">
                 {isAm ? 'ስልክ ቁጥር' : 'Phone number'}

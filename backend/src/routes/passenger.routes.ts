@@ -8,7 +8,7 @@ import { authRateLimiter } from '../middleware/rateLimit';
 import { recordAuditLog } from '../services/auditLog.service';
 import {
   assertLivePaymentsCommissionConfigured,
-  calculateCommissionBreakdown,
+  calculateOrderTotalFromFare,
   getCommissionConfigRecord,
 } from '../services/commission.service';
 import { emitDriverEvent } from '../services/driverEvents.service';
@@ -240,7 +240,7 @@ passengerRouter.get(
       throw new HttpError(404, 'Driver not found or not verified.');
     }
 
-    const [activeRoute, activeTrip] = await Promise.all([
+    const [activeRoute, activeTrip, commissionConfig] = await Promise.all([
       driver.activeRouteId
         ? prisma.route.findFirst({
             where: { id: driver.activeRouteId, driverId: driver.id },
@@ -255,6 +255,7 @@ passengerRouter.get(
         where: { driverId: driver.id, status: 'ACTIVE' },
         orderBy: { startedAt: 'desc' },
       }),
+      getCommissionConfigRecord(),
     ]);
 
     const resolvedRoute =
@@ -281,6 +282,10 @@ passengerRouter.get(
       },
       activeRoute: resolvedRoute ? serializeRoute(resolvedRoute) : null,
       activeTrip: activeTrip ? serializeTrip(activeTrip) : null,
+      commissionPercent:
+        commissionConfig && commissionConfig.isConfigured
+          ? Number(commissionConfig.commissionPercent)
+          : 0,
     });
   }),
 );
@@ -352,7 +357,7 @@ passengerRouter.post(
         }
 
         const commissionConfig = await getCommissionConfigRecord(tx);
-        const breakdown = calculateCommissionBreakdown(
+        const breakdown = calculateOrderTotalFromFare(
           fareAmount,
           commissionConfig,
         );

@@ -268,6 +268,22 @@ export async function adminApiRequest<T>(
   return coreApiRequest<T>(path, getAdminToken(), init);
 }
 
+export type ApiScope = 'public' | 'passenger' | 'admin';
+
+export async function scopedApiRequest<T>(
+  path: string,
+  scope: ApiScope,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
+  const token =
+    scope === 'admin'
+      ? getAdminToken()
+      : scope === 'passenger'
+        ? getPassengerToken()
+        : null;
+  return coreApiRequest<T>(path, token, init);
+}
+
 export async function verifyPaymentOrder(
   merchOrderId: string,
 ): Promise<OrderVerificationResponse> {

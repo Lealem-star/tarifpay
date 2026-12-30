@@ -1,4 +1,5 @@
 export type Lang = 'en' | 'am';
+export type PortalTheme = 'light' | 'dark' | 'system';
 
 // ---------------- Passenger & Mini App Types ----------------
 
@@ -45,6 +46,7 @@ export interface DriverLookupResponse {
     totalPaid: number;
     ridersCount: number;
   } | null;
+  commissionPercent?: number;
 }
 
 export interface TravelRecord {
@@ -76,6 +78,9 @@ export interface PreOrderResponse {
   merchOrderId: string;
   uuid: string;
   checkoutUrl: string | null;
+  baseFare?: number;
+  commissionAmount?: number;
+  commissionPercent?: number;
   amount: number;
   seatNumber: number | null;
   seatNumbers?: number[];
@@ -205,7 +210,8 @@ export type StaffPermission =
   | 'REFUNDS_APPROVE'
   | 'AUDIT_LOGS_VIEW'
   | 'STAFF_MANAGE'
-  | 'SETTINGS_MANAGE';
+  | 'SETTINGS_MANAGE'
+  | 'FINANCIAL_SETTINGS_MANAGE';
 
 export interface AdminUser {
   id?: string;
@@ -534,6 +540,14 @@ export interface CommissionConfig {
   } | null;
 }
 
+export interface CommissionHistoryItem {
+  id: string;
+  actorId: string | null;
+  status: string;
+  details: string | null;
+  createdAt: string;
+}
+
 export interface OverviewResponse {
   stats: {
     totalDrivers: number;
@@ -853,4 +867,44 @@ export interface AdminCampaignBannerItem extends PublicBannerItem {
   updatedBy: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SystemSettingsConfig {
+  appName: string;
+  supportEmail: string;
+  defaultLanguage: 'EN' | 'AM';
+  maintenanceMode: boolean;
+  requireMfaForStaff: boolean;
+  minPasswordLength: number;
+  maxFailedLoginAttempts: number;
+  sessionTimeoutMinutes: number;
+  updatedAt: string | null;
+}
+
+export interface SystemSettingsStatus {
+  integrations: {
+    addispayMode: string;
+    addispayConfigured: boolean;
+    addispayBaseUrl: string;
+    addispayNotifyUrl: string;
+    webhookSecretConfigured: boolean;
+  };
+  notifications: {
+    smsConfigured: boolean;
+    smsProvider: string;
+    smsSenderId: string | null;
+    pushConfigured: boolean;
+    realtimeDriverEvents: string;
+  };
+  health: {
+    apiHealthy: boolean;
+    dbHealthy: boolean;
+    failedWebhooksLast24h: number;
+    nodeEnv: string;
+  };
+  backups: {
+    provider: string;
+    scheduleNote: string;
+    lastRestoreVerified: string;
+  };
 }

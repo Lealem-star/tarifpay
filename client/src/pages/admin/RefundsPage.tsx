@@ -1,13 +1,19 @@
 import {
-  AlertTriangle,
-  CheckCircle2,
   Plus,
   RefreshCw,
   RotateCcw,
   XCircle,
 } from 'lucide-react';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { adminApiRequest, formatAddisDate, formatEtb } from '../../lib/api';
+import { FormEvent, useState } from 'react';
+import { toast } from '../../components/ToastProvider';
+import { formatAddisDate, formatEtb } from '../../lib/api';
+import {
+  useApproveRefundRequestMutation,
+  useCompleteRefundRequestMutation,
+  useCreateRefundRequestMutation,
+  useGetAdminRefundRequestsQuery,
+  useRejectRefundRequestMutation,
+} from '../../store/api/tarifpayApi';
 import type {
   AdminRefundRequestItem,
   AdminUser,
@@ -33,72 +39,60 @@ export function RefundsPage({
   const canApprove = permissions.includes('REFUNDS_APPROVE');
   const canViewFinance = permissions.includes('FINANCIAL_SUMMARY_VIEW');
 
-  const [items, setItems] = useState<AdminRefundRequestItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('ALL');
-  const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+
+  const {
+    data: refundData,
+    isFetching: loading,
+    error: queryError,
+    refetch,
+  } = useGetAdminRefundRequestsQuery({ status: statusFilter });
+
+  const items = refundData?.refundRequests ?? [];
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Failed to load refund requests'
+        : null;
+
+  const [createRefund, { isLoading: creating }] = useCreateRefundRequestMutation();
+  const [approveRefund] = useApproveRefundRequestMutation();
+  const [rejectRefund] = useRejectRefundRequestMutation();
+  const [completeRefund] = useCompleteRefundRequestMutation();
 
   // New refund request modal/form state
   const [showCreate, setShowCreate] = useState(false);
   const [merchOrderId, setMerchOrderId] = useState('');
   const [seatsText, setSeatsText] = useState('');
   const [reason, setReason] = useState('');
-  const [creating, setCreating] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({ status: statusFilter });
-      const res = await adminApiRequest<{
-        refundRequests: AdminRefundRequestItem[];
-      }>(`/admin/refund-requests?${qs.toString()}`);
-      setItems(res.refundRequests);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load refund requests',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setNotice(null);
-    setCreating(true);
     try {
       const seatNumbers = seatsText
         .split(',')
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
-      await adminApiRequest('/admin/refund-requests', {
-        method: 'POST',
-        body: JSON.stringify({
-          merchOrderId: merchOrderId.trim(),
-          seatNumbers: seatNumbers.length > 0 ? seatNumbers : undefined,
-          reason: reason.trim(),
-        }),
-      });
+      await createRefund({
+        merchOrderId: merchOrderId.trim(),
+        seatNumbers: seatNumbers.length > 0 ? seatNumbers : undefined,
+        reason: reason.trim(),
+      }).unwrap();
       setMerchOrderId('');
       setSeatsText('');
       setReason('');
       setShowCreate(false);
-      setNotice('Refund request submitted for Finance Officer / CEO / System Admin review.');
-      await load();
+      toast.success('Refund request submitted for Finance Officer / CEO / System Admin review.');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to submit refund request',
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : err instanceof Error
+            ? err.message
+            : 'Failed to submit refund request',
       );
-    } finally {
-      setCreating(false);
     }
   }
 
@@ -110,19 +104,20 @@ export function RefundsPage({
     if (note === null) return;
 
     setBusyId(item.id);
-    setError(null);
-    setNotice(null);
     try {
-      await adminApiRequest(`/admin/refund-requests/${item.id}/approve`, {
-        method: 'PATCH',
-        body: JSON.stringify({ reviewNote: note.trim() || undefined }),
-      });
-      setNotice(
+      await approveRefund({
+        id: item.id,
+        reviewNote: note.trim() || undefined,
+      }).unwrap();
+      toast.success(
         `Refund request ${item.merchOrderId} approved and accounting reversed. Send manual payout to passenger and record the transfer reference to complete.`,
       );
-      await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Approval failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Approval failed',
+      );
     } finally {
       setBusyId(null);
     }
@@ -134,22 +129,20 @@ export function RefundsPage({
     );
     if (note === null) return;
     if (note.trim().length < 3) {
-      setError('Enter a rejection note of at least 3 characters.');
+      toast.warning('Enter a rejection note of at least 3 characters.');
       return;
     }
 
     setBusyId(item.id);
-    setError(null);
-    setNotice(null);
     try {
-      await adminApiRequest(`/admin/refund-requests/${item.id}/reject`, {
-        method: 'PATCH',
-        body: JSON.stringify({ reviewNote: note.trim() }),
-      });
-      setNotice(`Refund request ${item.merchOrderId} rejected.`);
-      await load();
+      await rejectRefund({ id: item.id, reviewNote: note.trim() }).unwrap();
+      toast.info(`Refund request ${item.merchOrderId} rejected.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Rejection failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Rejection failed',
+      );
     } finally {
       setBusyId(null);
     }
@@ -161,26 +154,27 @@ export function RefundsPage({
     );
     if (ref === null) return;
     if (ref.trim().length < 3) {
-      setError(
+      toast.warning(
         'A valid transfer reference (min 3 characters) is required to complete a refund.',
       );
       return;
     }
 
     setBusyId(item.id);
-    setError(null);
-    setNotice(null);
     try {
-      await adminApiRequest(`/admin/refund-requests/${item.id}/complete`, {
-        method: 'PATCH',
-        body: JSON.stringify({ transferReference: ref.trim() }),
-      });
-      setNotice(
+      await completeRefund({
+        id: item.id,
+        transferReference: ref.trim(),
+      }).unwrap();
+      toast.success(
         `Refund ${item.merchOrderId} marked COMPLETED (Ref: ${ref.trim()}).`,
       );
-      await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Completion failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Completion failed',
+      );
     } finally {
       setBusyId(null);
     }
@@ -211,7 +205,7 @@ export function RefundsPage({
           )}
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void refetch()}
             disabled={loading}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60"
           >
@@ -221,16 +215,8 @@ export function RefundsPage({
         </div>
       </div>
 
-      {notice && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      {error && (
+      {error && items.length === 0 && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}

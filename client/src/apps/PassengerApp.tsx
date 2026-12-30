@@ -2,7 +2,6 @@ import {
   AlertCircle,
   ArrowLeft,
   Car,
-  CheckCircle2,
   IdCard,
   RefreshCw,
   Ticket,
@@ -11,14 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { toast } from '../components/ToastProvider';
 import { PaymentSheet } from '../components/passenger/PaymentSheet';
 import { VehicleSeatSelector } from '../components/passenger/VehicleSeatSelector';
 import {
-  apiRequest,
   getPassengerToken,
   getPendingOrder,
   savePendingOrder,
-  setPassengerToken,
   tr,
   verifyPaymentOrder,
 } from '../lib/api';
@@ -28,10 +26,24 @@ import {
   PassengerProfilePage,
   TravelHistoryPage,
 } from '../pages/passenger/ProfileAndCoinsPages';
+import {
+  tarifpayApi,
+  useLazyGetPassengerMeQuery,
+  useLazyLookupDriverQuery,
+  useUpdatePassengerMeMutation,
+} from '../store/api/tarifpayApi';
+import { useAppDispatch, useAppSelector } from '../store/hooks';
+import { logoutPassenger, setPassenger } from '../store/slices/authSlice';
+import {
+  clearRideSeats,
+  resetRide,
+  setPaySheetOpen,
+  setRideLookup,
+  toggleRideSeat,
+} from '../store/slices/rideSlice';
 import type {
   DriverLookupResponse,
   Lang,
-  PassengerMeResponse,
   PassengerProfile,
   TravelRecord,
 } from '../types';
@@ -90,45 +102,57 @@ export function PassengerApp({
   onLeaveTrip,
   onGoHome,
 }: PassengerAppProps) {
+  const dispatch = useAppDispatch();
+  const storePassenger = useAppSelector((s) => s.auth.passenger);
+  const lookup = useAppSelector((s) => s.ride.lookup);
+  const selectedSeats = useAppSelector((s) => s.ride.selectedSeats);
+  const paySheetOpen = useAppSelector((s) => s.ride.paySheetOpen);
+
+  const passenger = storePassenger ?? initialPassenger;
+
   const [page, setPage] = useState<MiniPage>(
     initialDriverCode ? 'connecting' : 'join',
   );
 
-  const [passenger, setPassenger] = useState<PassengerProfile | null>(
-    initialPassenger,
-  );
   const [travels, setTravels] = useState<TravelRecord[]>([]);
-  const [lookup, setLookup] = useState<DriverLookupResponse | null>(null);
-  const [selectedSeats, setSelectedSeats] = useState<number[]>([]);
-  const [paySheetOpen, setPaySheetOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [retryDriverCode, setRetryDriverCode] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine === false : false,
   );
-  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const [fetchPassengerMe] = useLazyGetPassengerMeQuery();
+  const [fetchDriverLookup] = useLazyLookupDriverQuery();
+  const [updatePassengerNameMut] = useUpdatePassengerMeMutation();
 
   const showToast = useCallback((text: string, ok = false) => {
-    setToast({ text, ok });
-    window.setTimeout(() => setToast(null), 3500);
+    if (ok) {
+      toast.success(text);
+    } else {
+      toast.error(text);
+    }
   }, []);
 
   const loadPassengerMe = useCallback(async (): Promise<boolean> => {
     try {
-      const me = await apiRequest<PassengerMeResponse>('/passenger/me');
-      setPassenger(me.passenger);
+      const me = await fetchPassengerMe().unwrap();
+      dispatch(setPassenger(me.passenger));
       setTravels(me.travels);
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : err instanceof Error
+            ? err.message
+            : '';
       if (/token|auth|not found/i.test(msg)) {
-        setPassengerToken(null);
-        setPassenger(null);
+        dispatch(logoutPassenger());
         return false;
       }
       return true;
     }
-  }, []);
+  }, [dispatch, fetchPassengerMe]);
 
   const ensureAuthenticated = useCallback(async () => {
     const existing = getPassengerToken();
@@ -154,21 +178,23 @@ export function PassengerApp({
         const prefetched = consumeDriverPrefetch(clean);
         const res = prefetched
           ? await prefetched
-          : await apiRequest<DriverLookupResponse>(
-              `/passenger/driver/${encodeURIComponent(clean)}`,
-            );
-        setLookup(res);
-        setSelectedSeats([]);
+          : await fetchDriverLookup(clean, false).unwrap();
+        dispatch(setRideLookup(res));
         setPage('dashboard');
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Driver not found.';
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : err instanceof Error
+              ? err.message
+              : 'Driver not found.';
         setRetryDriverCode(clean);
         showToast(msg);
       } finally {
         setLoading(false);
       }
     },
-    [showToast],
+    [dispatch, fetchDriverLookup, showToast],
   );
 
   const checkPendingOrderOnResume = useCallback(
@@ -243,24 +269,20 @@ export function PassengerApp({
   ]);
 
   function handleToggleSeat(seatNumber: number) {
-    setSelectedSeats((prev) =>
-      prev.includes(seatNumber)
-        ? prev.filter((s) => s !== seatNumber)
-        : [...prev, seatNumber].sort((a, b) => a - b),
-    );
+    dispatch(toggleRideSeat(seatNumber));
   }
 
   function handleOpenPay() {
     if (!lookup) return;
     if (!lookup.activeTrip) {
-      showToast('Driver has not started a trip yet.');
+      toast.warning('Driver has not started a trip yet.');
       return;
     }
     if (lookup.driver.paymentMode === 'ADVANCED' && selectedSeats.length === 0) {
-      showToast(tr(lang, 'Select your seat below'));
+      toast.info(tr(lang, 'Select your seat below'));
       return;
     }
-    setPaySheetOpen(true);
+    dispatch(setPaySheetOpen(true));
   }
 
   function handleOpenProtectedPage(target: 'entries' | 'profile') {
@@ -273,16 +295,15 @@ export function PassengerApp({
   }
 
   function handleLogout() {
-    setPassengerToken(null);
     savePendingOrder(null);
-    setLookup(null);
-    setPassenger(null);
+    dispatch(resetRide());
+    dispatch(logoutPassenger());
+    dispatch(tarifpayApi.util.invalidateTags(['PassengerMe', 'PassengerEntries']));
     onRequireLogin(null);
   }
 
   function handleLeaveTrip() {
-    setLookup(null);
-    setSelectedSeats([]);
+    dispatch(resetRide());
     setRetryDriverCode(null);
     setPage('join');
     onLeaveTrip();
@@ -331,26 +352,6 @@ export function PassengerApp({
           <div className="flex shrink-0 items-center gap-2 bg-rose-600 px-4 py-2 text-xs font-bold text-white">
             <WifiOff className="h-4 w-4 shrink-0" />
             <span>Offline — Check mobile data to join a taxi or pay fare.</span>
-          </div>
-        )}
-
-        {/* Toast Alert */}
-        {toast && (
-          <div className="pointer-events-none absolute top-14 right-3 left-3 z-50">
-            <div
-              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold shadow-lg ${
-                toast.ok
-                  ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border border-rose-200 bg-[#111A2E] text-white'
-              }`}
-            >
-              {toast.ok ? (
-                <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-emerald-600" />
-              ) : (
-                <AlertCircle className="h-4.5 w-4.5 shrink-0 text-rose-400" />
-              )}
-              <span className="flex-1">{toast.text}</span>
-            </div>
           </div>
         )}
 
@@ -414,7 +415,7 @@ export function PassengerApp({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setSelectedSeats([])}
+                      onClick={() => dispatch(clearRideSeats())}
                       className="text-rose-600 underline underline-offset-2"
                     >
                       {lang === 'am' ? 'አጽዳ' : 'Clear'}
@@ -499,14 +500,8 @@ export function PassengerApp({
                   passenger={passenger}
                   travels={travels}
                   onUpdateName={async (fullName) => {
-                    const res = await apiRequest<{ passenger: PassengerProfile }>(
-                      '/passenger/me',
-                      {
-                        method: 'PATCH',
-                        body: JSON.stringify({ fullName }),
-                      },
-                    );
-                    setPassenger(res.passenger);
+                    const res = await updatePassengerNameMut({ fullName }).unwrap();
+                    dispatch(setPassenger(res.passenger));
                     showToast('Profile updated', true);
                   }}
                   onChangeLang={onChangeLang}
@@ -608,15 +603,16 @@ export function PassengerApp({
             selectedSeats={selectedSeats}
             initialFullName={passenger?.fullName ?? null}
             initialPhone={passenger?.phone ?? null}
-            onClose={() => setPaySheetOpen(false)}
+            onClose={() => dispatch(setPaySheetOpen(false))}
             onError={(msg) => showToast(msg)}
             onPaid={async (campaignEntries) => {
-              setPaySheetOpen(false);
+              dispatch(setPaySheetOpen(false));
               const msg =
                 campaignEntries.length > 0
                   ? `Payment successful! Lottery ${campaignEntries.length > 1 ? 'entries' : 'entry'}: ${campaignEntries.map((e) => e.publicEntryNumber).join(', ')}`
                   : 'Payment successful!';
               showToast(msg, true);
+              dispatch(tarifpayApi.util.invalidateTags(['PassengerEntries', 'PassengerMe']));
               await Promise.all([
                 joinDriver(lookup.driver.driverCode),
                 loadPassengerMe(),

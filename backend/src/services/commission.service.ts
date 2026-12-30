@@ -6,7 +6,7 @@ import { isAddisPayLiveConfigured } from './addispay.service';
 export type DbClient = PrismaClient | Prisma.TransactionClient;
 
 export const COMMISSION_ROUNDING_POLICY =
-  'HALF_UP to 2 decimal places (0.01 ETB); TarifPay share equals commission minus AddisPay share to guarantee zero rounding drift.';
+  'HALF_UP to 2 decimal places (0.01 ETB); TarifPay commission is added on top of the driver fare (100% TarifPay share).';
 
 export interface CommissionConfigView {
   id: string | null;
@@ -111,8 +111,8 @@ export function serializeCommissionConfig(
       id: null,
       isConfigured: false,
       commissionPercent: 0,
-      addispaySharePercent: 50,
-      tarifpaySharePercent: 50,
+      addispaySharePercent: 0,
+      tarifpaySharePercent: 100,
       withdrawalsEnabled: false,
       minWithdrawalBirr: 50,
       maxWithdrawalBirr: 25000,
@@ -127,8 +127,8 @@ export function serializeCommissionConfig(
     id: row.id,
     isConfigured: row.isConfigured,
     commissionPercent: Number(row.commissionPercent),
-    addispaySharePercent: Number(row.addispaySharePercent),
-    tarifpaySharePercent: Number(row.tarifpaySharePercent),
+    addispaySharePercent: 0,
+    tarifpaySharePercent: 100,
     withdrawalsEnabled: row.withdrawalsEnabled,
     minWithdrawalBirr: Number(row.minWithdrawalBirr),
     maxWithdrawalBirr: Number(row.maxWithdrawalBirr),
@@ -180,19 +180,59 @@ export async function assertLivePaymentsCommissionConfigured(
 }
 
 /**
- * Calculates exact Decimal breakdown for a passenger fare using HALF_UP 2-decimal rounding:
- * - commissionAmount = roundHalfUp(gross * commissionPercent / 100)
- * - addispayShareAmount = roundHalfUp(commissionAmount * addispaySharePercent / 100)
- * - tarifpayShareAmount = commissionAmount - addispayShareAmount
- * - driverNet = grossAmount - commissionAmount
+ * Computes checkout total when TarifPay commission (%) is ADDED ON TOP of the driver's base fare:
+ * - driverNet = baseFare
+ * - commissionAmount = roundHalfUp(baseFare * commissionPercent / 100)
+ * - grossAmount (passenger pays) = baseFare + commissionAmount
+ * - tarifpayShareAmount = commissionAmount (100%), addispayShareAmount = 0.00
+ */
+export function calculateOrderTotalFromFare(
+  baseFareInput: Prisma.Decimal | number | string,
+  config?: {
+    isConfigured: boolean;
+    commissionPercent: Prisma.Decimal | number | string;
+  } | null,
+): CommissionBreakdown {
+  const baseFareCents = parseScaledDecimal(baseFareInput, 2);
+  if (baseFareCents < 0n) {
+    throw new HttpError(400, 'Fare amount cannot be negative.');
+  }
+
+  const effectiveCommissionBp =
+    config && config.isConfigured
+      ? parseScaledDecimal(config.commissionPercent, 2)
+      : 0n;
+
+  const commissionCents = roundDivHalfUp(
+    baseFareCents * effectiveCommissionBp,
+    10000n,
+  );
+  const grossCents = baseFareCents + commissionCents;
+
+  return {
+    grossAmount: formatScaledDecimal(grossCents, 2),
+    driverNet: formatScaledDecimal(baseFareCents, 2),
+    commissionAmount: formatScaledDecimal(commissionCents, 2),
+    addispayShareAmount: formatScaledDecimal(0n, 2),
+    tarifpayShareAmount: formatScaledDecimal(commissionCents, 2),
+    commissionPercentApplied: formatScaledDecimal(effectiveCommissionBp, 2),
+    addispaySharePercentApplied: formatScaledDecimal(0n, 2),
+    tarifpaySharePercentApplied: formatScaledDecimal(10000n, 2),
+  };
+}
+
+/**
+ * Splits a settled gross payment amount (`baseFare + commission%`) back into:
+ * - driverNet = roundHalfUp(gross * 10000 / (10000 + commissionBp))
+ * - commissionAmount = gross - driverNet (100% TarifPay share, 0% AddisPay split in TarifPay)
  */
 export function calculateCommissionBreakdown(
   grossAmountInput: Prisma.Decimal | number | string,
   config?: {
     isConfigured: boolean;
     commissionPercent: Prisma.Decimal | number | string;
-    addispaySharePercent: Prisma.Decimal | number | string;
-    tarifpaySharePercent: Prisma.Decimal | number | string;
+    addispaySharePercent?: Prisma.Decimal | number | string;
+    tarifpaySharePercent?: Prisma.Decimal | number | string;
   } | null,
 ): CommissionBreakdown {
   const grossCents = parseScaledDecimal(grossAmountInput, 2);
@@ -204,76 +244,40 @@ export function calculateCommissionBreakdown(
     config && config.isConfigured
       ? parseScaledDecimal(config.commissionPercent, 2)
       : 0n;
-  const effectiveAddispayBp =
-    config && config.isConfigured
-      ? parseScaledDecimal(config.addispaySharePercent, 2)
-      : 5000n;
-  const effectiveTarifpayBp =
-    config && config.isConfigured
-      ? parseScaledDecimal(config.tarifpaySharePercent, 2)
-      : 5000n;
 
-  if (effectiveAddispayBp + effectiveTarifpayBp !== 10000n) {
-    throw new HttpError(
-      500,
-      'Invalid platform commission split: AddisPay and TarifPay shares must total 100.00%.',
-    );
-  }
-
-  const commissionCents = roundDivHalfUp(grossCents * effectiveCommissionBp, 10000n);
-  const addispayShareCents = roundDivHalfUp(
-    commissionCents * effectiveAddispayBp,
-    10000n,
-  );
-  const tarifpayShareCents = commissionCents - addispayShareCents;
-  const driverNetCents = grossCents - commissionCents;
+  const driverNetCents =
+    effectiveCommissionBp > 0n
+      ? roundDivHalfUp(grossCents * 10000n, 10000n + effectiveCommissionBp)
+      : grossCents;
+  const commissionCents = grossCents - driverNetCents;
 
   return {
     grossAmount: formatScaledDecimal(grossCents, 2),
     driverNet: formatScaledDecimal(driverNetCents, 2),
     commissionAmount: formatScaledDecimal(commissionCents, 2),
-    addispayShareAmount: formatScaledDecimal(addispayShareCents, 2),
-    tarifpayShareAmount: formatScaledDecimal(tarifpayShareCents, 2),
+    addispayShareAmount: formatScaledDecimal(0n, 2),
+    tarifpayShareAmount: formatScaledDecimal(commissionCents, 2),
     commissionPercentApplied: formatScaledDecimal(effectiveCommissionBp, 2),
-    addispaySharePercentApplied: formatScaledDecimal(effectiveAddispayBp, 2),
-    tarifpaySharePercentApplied: formatScaledDecimal(effectiveTarifpayBp, 2),
+    addispaySharePercentApplied: formatScaledDecimal(0n, 2),
+    tarifpaySharePercentApplied: formatScaledDecimal(10000n, 2),
   };
 }
 
 export function validateCommissionInput(input: {
   commissionPercent: number | string;
-  addispaySharePercent: number | string;
-  tarifpaySharePercent: number | string;
+  addispaySharePercent?: number | string;
+  tarifpaySharePercent?: number | string;
   withdrawalsEnabled: boolean;
   minWithdrawalBirr: number | string;
   maxWithdrawalBirr: number | string;
   dailyWithdrawalLimitBirr: number | string;
 }) {
   const commissionBp = parseScaledDecimal(input.commissionPercent, 2);
-  const addispayBp = parseScaledDecimal(input.addispaySharePercent, 2);
-  const tarifpayBp = parseScaledDecimal(input.tarifpaySharePercent, 2);
 
   if (commissionBp < 0n || commissionBp > 10000n) {
     throw new HttpError(
       400,
       'Commission percentage must be between 0.00% and 100.00%.',
-    );
-  }
-  if (
-    addispayBp < 0n ||
-    addispayBp > 10000n ||
-    tarifpayBp < 0n ||
-    tarifpayBp > 10000n
-  ) {
-    throw new HttpError(
-      400,
-      'Share percentages must each be between 0.00% and 100.00%.',
-    );
-  }
-  if (addispayBp + tarifpayBp !== 10000n) {
-    throw new HttpError(
-      400,
-      'AddisPay share and TarifPay share must total exactly 100.00%.',
     );
   }
 
@@ -302,8 +306,8 @@ export function validateCommissionInput(input: {
 
   return {
     commissionPercent: formatScaledDecimal(commissionBp, 2),
-    addispaySharePercent: formatScaledDecimal(addispayBp, 2),
-    tarifpaySharePercent: formatScaledDecimal(tarifpayBp, 2),
+    addispaySharePercent: formatScaledDecimal(0n, 2),
+    tarifpaySharePercent: formatScaledDecimal(10000n, 2),
     withdrawalsEnabled: Boolean(input.withdrawalsEnabled),
     minWithdrawalBirr: formatScaledDecimal(minCents, 2),
     maxWithdrawalBirr: formatScaledDecimal(maxCents, 2),

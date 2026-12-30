@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Banknote,
   Car,
-  CheckCircle2,
   ClipboardCheck,
   FileText,
   Plus,
@@ -17,17 +16,24 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
+import { toast } from '../../components/ToastProvider';
 import type { AdminPage } from '../../components/admin/Sidebar';
-import { adminApiRequest, formatAddisDate, formatEtb } from '../../lib/api';
+import { formatAddisDate, formatEtb } from '../../lib/api';
 import {
   formatEthiopianDateYmd,
   formatEthiopianShortYmd,
 } from '../../lib/ethiopianCalendar';
+import {
+  useApproveAdminCampaignMutation,
+  useApproveRefundRequestMutation,
+  useCreateRefundRequestMutation,
+  useGetAdminOverviewQuery,
+  useRejectRefundRequestMutation,
+} from '../../store/api/tarifpayApi';
 import type {
   AdminUser,
   Lang,
-  OverviewResponse,
   StaffPermission,
   StaffRole,
 } from '../../types';
@@ -39,7 +45,7 @@ const WORKSPACE_INFO: Record<
   SUPER_ADMIN: {
     title: 'System Administration Dashboard',
     subtitle:
-      'Staff access, audit logs & system settings — with live Finance, Operations & Campaign summary reports',
+      'Staff access & audit logs — with live Finance, Operations & Campaign summary reports',
     badgeClass: 'bg-amber-100 text-amber-900',
     badgeText: 'System Admin',
   },
@@ -79,11 +85,25 @@ export function OverviewPage({
   permissions?: StaffPermission[];
   onNavigateTab?: (tab: AdminPage) => void;
 }) {
-  const [data, setData] = useState<OverviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const {
+    data,
+    isFetching: loading,
+    error: queryError,
+    refetch,
+  } = useGetAdminOverviewQuery();
   const [actionBusy, setActionBusy] = useState(false);
+
+  const [createRefund] = useCreateRefundRequestMutation();
+  const [approveCampaignMut] = useApproveAdminCampaignMutation();
+  const [approveRefundMut] = useApproveRefundRequestMutation();
+  const [rejectRefundMut] = useRejectRefundRequestMutation();
+
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Failed to load overview'
+        : null;
 
   // Operations quick refund request modal
   const [refundModalOpen, setRefundModalOpen] = useState(false);
@@ -112,49 +132,30 @@ export function OverviewPage({
   const canApproveRefunds = permissions.includes('REFUNDS_APPROVE');
   const canRequestRefunds = permissions.includes('REFUNDS_REQUEST');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await adminApiRequest<OverviewResponse>('/admin/overview');
-      setData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load overview');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   async function submitQuickRefund(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setNotice(null);
     setActionBusy(true);
     try {
       const seatNumbers = refundSeatsText
         .split(',')
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0);
-      await adminApiRequest('/admin/refund-requests', {
-        method: 'POST',
-        body: JSON.stringify({
-          merchOrderId: refundOrderId.trim(),
-          seatNumbers: seatNumbers.length > 0 ? seatNumbers : undefined,
-          reason: refundReason.trim(),
-        }),
-      });
+      await createRefund({
+        merchOrderId: refundOrderId.trim(),
+        seatNumbers: seatNumbers.length > 0 ? seatNumbers : undefined,
+        reason: refundReason.trim(),
+      }).unwrap();
       setRefundOrderId('');
       setRefundSeatsText('');
       setRefundReason('');
       setRefundModalOpen(false);
-      setNotice('Refund request submitted for Finance Officer / CEO review.');
-      await load();
+      toast.success('Refund request submitted for Finance Officer / CEO review.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not submit refund request');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Could not submit refund request',
+      );
     } finally {
       setActionBusy(false);
     }
@@ -163,29 +164,30 @@ export function OverviewPage({
   async function handleQuickApproveCampaign(e: FormEvent) {
     e.preventDefault();
     if (!approveCampaign) return;
-    setError(null);
-    setNotice(null);
     setActionBusy(true);
     try {
-      await adminApiRequest(`/admin/campaigns/${approveCampaign.id}/approve`, {
-        method: 'POST',
-        body: JSON.stringify({
+      await approveCampaignMut({
+        campaignId: approveCampaign.id,
+        body: {
           approvalReference: approvalRef.trim(),
           approvingAuthority: approvingAuthority.trim(),
           approvalNotes: approvalNotes.trim() || undefined,
           legalAuthorizationConfirmed: legalConfirmed,
           activateImmediately: activateNow,
-        }),
-      });
-      setNotice(`Campaign ${approveCampaign.code} approved successfully.`);
+        },
+      }).unwrap();
+      toast.success(`Campaign ${approveCampaign.code} approved successfully.`);
       setApproveCampaign(null);
       setApprovalRef('');
       setApprovingAuthority('');
       setApprovalNotes('');
       setLegalConfirmed(false);
-      await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Campaign approval failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Campaign approval failed',
+      );
     } finally {
       setActionBusy(false);
     }
@@ -197,20 +199,21 @@ export function OverviewPage({
       'Approved via executive dashboard',
     );
     if (note === null) return;
-    setError(null);
-    setNotice(null);
     setActionBusy(true);
     try {
-      await adminApiRequest(`/admin/refund-requests/${id}/approve`, {
-        method: 'PATCH',
-        body: JSON.stringify({ reviewNote: note.trim() || undefined }),
-      });
-      setNotice(
+      await approveRefundMut({
+        id,
+        reviewNote: note.trim() || undefined,
+      }).unwrap();
+      toast.success(
         `Refund request ${orderRef} approved. Finance Officer will complete manual passenger transfer.`,
       );
-      await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Refund approval failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Refund approval failed',
+      );
     } finally {
       setActionBusy(false);
     }
@@ -222,21 +225,19 @@ export function OverviewPage({
     );
     if (note === null) return;
     if (note.trim().length < 3) {
-      setError('Enter a rejection note of at least 3 characters.');
+      toast.warning('Enter a rejection note of at least 3 characters.');
       return;
     }
-    setError(null);
-    setNotice(null);
     setActionBusy(true);
     try {
-      await adminApiRequest(`/admin/refund-requests/${id}/reject`, {
-        method: 'PATCH',
-        body: JSON.stringify({ reviewNote: note.trim() }),
-      });
-      setNotice(`Refund request ${orderRef} rejected.`);
-      await load();
+      await rejectRefundMut({ id, reviewNote: note.trim() }).unwrap();
+      toast.info(`Refund request ${orderRef} rejected.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Refund rejection failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Refund rejection failed',
+      );
     } finally {
       setActionBusy(false);
     }
@@ -271,7 +272,7 @@ export function OverviewPage({
           <p className="mt-0.5 text-sm text-slate-500">{workspace.subtitle}</p>
         </div>
         <button
-          onClick={load}
+          onClick={() => void refetch()}
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
         >
@@ -280,14 +281,7 @@ export function OverviewPage({
         </button>
       </div>
 
-      {notice && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      {error && (
+      {error && !data && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
           {error}
         </div>
@@ -299,7 +293,7 @@ export function OverviewPage({
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                Platform commission agreement is not configured yet. Live AddisPay checkouts remain blocked until System Admin configures commission shares in Settings.
+                Platform commission agreement is not configured yet. Live AddisPay checkouts remain blocked until Finance Officer configures the commission rate in Settings.
               </span>
             </div>
           )}
@@ -374,7 +368,7 @@ export function OverviewPage({
                 label="Executive Approvals"
                 value={String(
                   (data.stats.pendingCampaignApprovals ?? 0) +
-                    (refunds?.pendingCount ?? 0),
+                  (refunds?.pendingCount ?? 0),
                 )}
                 sub={`${data.stats.pendingCampaignApprovals ?? 0} campaigns · ${refunds?.pendingCount ?? 0} refunds pending`}
                 accent="bg-purple-100 text-purple-800"
@@ -476,11 +470,10 @@ export function OverviewPage({
                         <div
                           className="w-full rounded-lg bg-[#FDB82B] transition-all"
                           style={{ height: `${heightPct}%` }}
-                          title={`${formatEthiopianDateYmd(d.date, lang)}: ${
-                            canViewFinance
-                              ? `${formatEtb(d.amount)} Birr (${d.count} fares)`
-                              : `${d.count} paid fares`
-                          }`}
+                          title={`${formatEthiopianDateYmd(d.date, lang)}: ${canViewFinance
+                            ? `${formatEtb(d.amount)} Birr (${d.count} fares)`
+                            : `${d.count} paid fares`
+                            }`}
                         />
                       </div>
                       <div className="text-[11px] font-medium text-slate-500">
@@ -530,11 +523,10 @@ export function OverviewPage({
                         </div>
                       </div>
                       <div
-                        className={`shrink-0 font-bold ${
-                          tx.type === 'WITHDRAWAL' || tx.type === 'REFUND'
-                            ? 'text-rose-600'
-                            : 'text-emerald-600'
-                        }`}
+                        className={`shrink-0 font-bold ${tx.type === 'WITHDRAWAL' || tx.type === 'REFUND'
+                          ? 'text-rose-600'
+                          : 'text-emerald-600'
+                          }`}
                       >
                         {tx.type === 'WITHDRAWAL' ? '−' : tx.type === 'REFUND' ? '' : '+'}
                         {formatEtb(tx.amount)} Birr
@@ -791,11 +783,10 @@ export function OverviewPage({
                           </div>
                         </div>
                         <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            log.status === 'SUCCESS'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-rose-50 text-rose-700'
-                          }`}
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${log.status === 'SUCCESS'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-rose-50 text-rose-700'
+                            }`}
                         >
                           {log.status}
                         </span>

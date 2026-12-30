@@ -13,17 +13,24 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { adminApiRequest, formatAddisDate, formatEtb } from '../../lib/api';
+import { useState } from 'react';
+import { formatAddisDate, formatEtb } from '../../lib/api';
 import {
   formatEthiopianShortYmd,
   getAddisDateYmd,
 } from '../../lib/ethiopianCalendar';
+import {
+  useFinishAdminTripMutation,
+  useGetAdminDriverDetailQuery,
+  usePatchAdminDriverMutation,
+  usePatchAdminDriverStatusMutation,
+} from '../../store/api/tarifpayApi';
 import type {
   DriverDetailResponse,
   DriverPerformanceRange,
   Lang,
 } from '../../types';
+import { toast } from '../ToastProvider';
 import { EthiopianDatePicker } from './EthiopianDatePicker';
 
 type DetailTab = 'overview' | 'routes' | 'transactions' | 'profile';
@@ -50,50 +57,50 @@ export function DriverPerformanceView({
   );
   const [customTo, setCustomTo] = useState(() => getAddisDateYmd());
 
-  const [detail, setDetail] = useState<DriverDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({ range });
-      if (range === 'custom') {
-        if (customFrom) qs.set('from', customFrom);
-        if (customTo) qs.set('to', customTo);
-      }
-      const res = await adminApiRequest<DriverDetailResponse>(
-        `/admin/drivers/${driverId}?${qs.toString()}`,
-      );
-      setDetail(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load driver details');
-    } finally {
-      setLoading(false);
-    }
-  }, [driverId, range, customFrom, customTo]);
+  const {
+    data: detail,
+    isFetching: loading,
+    error: queryError,
+  } = useGetAdminDriverDetailQuery({
+    driverId,
+    range,
+    from: customFrom,
+    to: customTo,
+  });
 
-  useEffect(() => {
-    void loadDetail();
-  }, [loadDetail]);
+  const [patchDriver] = usePatchAdminDriverMutation();
+  const [patchDriverStatus] = usePatchAdminDriverStatusMutation();
+  const [finishTripMut] = useFinishAdminTripMutation();
+
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Failed to load driver details'
+        : null;
 
   async function toggleVerified() {
     if (!detail) return;
     setBusy(true);
     try {
-      const res = await adminApiRequest<{ driver: DriverDetailResponse['driver'] }>(
-        `/admin/drivers/${detail.driver.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ isVerified: !detail.driver.isVerified }),
-        },
+      const res = await patchDriver({
+        driverId: detail.driver.id,
+        body: { isVerified: !detail.driver.isVerified },
+      }).unwrap();
+      toast.success(
+        res.driver.isVerified
+          ? `${res.driver.fullName} marked as verified.`
+          : `${res.driver.fullName} marked as unverified.`,
       );
-      setDetail({ ...detail, driver: res.driver });
       onUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Update failed',
+      );
     } finally {
       setBusy(false);
     }
@@ -104,30 +111,36 @@ export function DriverPerformanceView({
     const next = detail.driver.paymentMode === 'ADVANCED' ? 'BASIC' : 'ADVANCED';
     setBusy(true);
     try {
-      const res = await adminApiRequest<{ driver: DriverDetailResponse['driver'] }>(
-        `/admin/drivers/${detail.driver.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ paymentMode: next }),
-        },
-      );
-      setDetail({ ...detail, driver: res.driver });
+      await patchDriver({
+        driverId: detail.driver.id,
+        body: { paymentMode: next },
+      }).unwrap();
+      toast.success(`Payment mode switched to ${next}.`);
       onUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Update failed',
+      );
     } finally {
       setBusy(false);
     }
   }
 
   async function finishTrip(tripId: string) {
+    if (!detail) return;
     setBusy(true);
     try {
-      await adminApiRequest(`/admin/trips/${tripId}/finish`, { method: 'POST' });
-      await loadDetail();
+      await finishTripMut({ tripId, driverId: detail.driver.id }).unwrap();
+      toast.success('Trip marked as finished.');
       onUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not finish trip');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Could not finish trip',
+      );
     } finally {
       setBusy(false);
     }
@@ -153,20 +166,23 @@ export function DriverPerformanceView({
     }
     setBusy(true);
     try {
-      const res = await adminApiRequest<{ driver: DriverDetailResponse['driver'] }>(
-        `/admin/drivers/${detail.driver.id}/status`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            isSuspended: nextSuspended,
-            reason: nextSuspended ? reason?.trim() || undefined : undefined,
-          }),
-        },
+      const res = await patchDriverStatus({
+        driverId: detail.driver.id,
+        isSuspended: nextSuspended,
+        reason: nextSuspended ? reason?.trim() || undefined : undefined,
+      }).unwrap();
+      toast.success(
+        nextSuspended
+          ? `Driver ${res.driver.fullName} suspended.`
+          : `Driver ${res.driver.fullName} reactivated.`,
       );
-      setDetail({ ...detail, driver: res.driver });
       onUpdated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Status update failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Status update failed',
+      );
     } finally {
       setBusy(false);
     }

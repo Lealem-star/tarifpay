@@ -10,7 +10,11 @@ import {
   isAddisPayLiveConfigured,
 } from '../services/addispay.service';
 import { invalidateEntriesForPaymentOrder } from '../services/campaign.service';
-import { assertLivePaymentsCommissionConfigured } from '../services/commission.service';
+import {
+  assertLivePaymentsCommissionConfigured,
+  calculateOrderTotalFromFare,
+  getCommissionConfigRecord,
+} from '../services/commission.service';
 import { settlePaymentOrder } from '../services/paymentSettlement.service';
 import {
   decodeOrderSeatsAndStop,
@@ -191,6 +195,12 @@ addispayRouter.post(
     const { seatNumber: storedSeatNumber, encodedStopId } =
       encodeOrderSeatsAndStop(selectedSeats, input.stopId);
 
+    const commissionConfig = await getCommissionConfigRecord();
+    const orderTotals = calculateOrderTotalFromFare(fareAmount, commissionConfig);
+    const totalPayableAmount = Number(orderTotals.grossAmount);
+    const commissionAmount = Number(orderTotals.commissionAmount);
+    const commissionPercent = Number(orderTotals.commissionPercentApplied);
+
     const seatLabel =
       selectedSeats.length > 1
         ? ` Seats ${selectedSeats.join(',')}`
@@ -202,7 +212,7 @@ addispayRouter.post(
     const created = await createAddisPayOrder({
       txRef: merchOrderId,
       title: `TarifPay ${driver.fullName}${seatLabel}`,
-      amount: fareAmount,
+      amount: totalPayableAmount,
       phone: input.phone ?? '911000000',
       fullName: input.fullName,
       redirectUrl: appendOrderParamToRedirect(input.redirectUrl, merchOrderId),
@@ -217,7 +227,7 @@ addispayRouter.post(
         passengerId,
         seatNumber: storedSeatNumber,
         stopId: encodedStopId,
-        amount: fareAmount,
+        amount: orderTotals.grossAmount,
         status: 'PENDING',
       },
     });
@@ -228,7 +238,10 @@ addispayRouter.post(
       merchOrderId: order.merchOrderId,
       uuid: created.uuid,
       checkoutUrl: created.checkoutUrl,
-      amount: fareAmount,
+      baseFare: fareAmount,
+      commissionAmount,
+      commissionPercent,
+      amount: totalPayableAmount,
       seatNumber: order.seatNumber,
       seatNumbers: selectedSeats,
       ...(issuedToken ? { token: issuedToken } : {}),

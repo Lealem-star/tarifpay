@@ -20,13 +20,14 @@ export type StaffPermission =
   | 'REFUNDS_APPROVE'
   | 'AUDIT_LOGS_VIEW'
   | 'STAFF_MANAGE'
-  | 'SETTINGS_MANAGE';
+  | 'SETTINGS_MANAGE'
+  | 'FINANCIAL_SETTINGS_MANAGE';
 
 export const STAFF_ROLE_PERMISSIONS: Record<
   AdminRole,
   readonly StaffPermission[]
 > = {
-  // System Admin: platform settings, staff team management, security & full oversight
+  // System Admin: staff team management, audit logs, security & platform oversight
   SUPER_ADMIN: [
     'DASHBOARD_VIEW',
     'DRIVERS_VIEW',
@@ -70,7 +71,7 @@ export const STAFF_ROLE_PERMISSIONS: Record<
     'TRANSACTIONS_VIEW',
     'REFUNDS_REQUEST',
   ],
-  // Finance Officer: withdrawals settlement, refunds request/approval/completion, commission reports & audit logs
+  // Finance Officer: transactions, withdrawals, refunds, financial settings & audit logs
   FINANCE: [
     'DASHBOARD_VIEW',
     'CAMPAIGNS_VIEW',
@@ -78,6 +79,7 @@ export const STAFF_ROLE_PERMISSIONS: Record<
     'TRANSACTIONS_VIEW',
     'FINANCIAL_SUMMARY_VIEW',
     'WITHDRAWALS_RECONCILE',
+    'FINANCIAL_SETTINGS_MANAGE',
     'REFUNDS_REQUEST',
     'REFUNDS_APPROVE',
     'AUDIT_LOGS_VIEW',

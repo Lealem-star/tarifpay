@@ -108,15 +108,29 @@ export async function createAddisPayOrder(
   };
 
   const baseUrl = env.ADDISPAY_BASE_URL.replace(/\/+$/, '');
-  const res = await fetch(`${baseUrl}/checkout-api/v2/create-order`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Auth: env.ADDISPAY_API_KEY,
-    },
-    body: JSON.stringify(payload),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}/checkout-api/v2/create-order`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Auth: env.ADDISPAY_API_KEY,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (err) {
+    const causeCode =
+      err && typeof err === 'object' && 'cause' in err && err.cause && typeof err.cause === 'object' && 'code' in err.cause
+        ? String((err.cause as { code?: unknown }).code ?? '')
+        : '';
+    const detail = causeCode ? ` (${causeCode})` : '';
+    throw new AddisPayGatewayError(
+      504,
+      `Could not reach AddisPay gateway at ${baseUrl}${detail}. Verify your internet/VPN connection or switch ADDISPAY_MODE="sandbox_mock" for offline local testing.`,
+    );
+  }
 
   const data = (await res.json().catch(() => ({}))) as {
     status?: string;

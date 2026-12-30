@@ -127,6 +127,13 @@ export function PaymentSheet({
       ? Number(customAmount) || 0
       : defaultFare;
   const computedAmount = Number((unitAmount * seatCountMultiplier).toFixed(2));
+  const commissionPercent = Math.max(0, lookup.commissionPercent ?? 0);
+  const commissionFee =
+    commissionPercent > 0 && computedAmount > 0
+      ? Math.round((computedAmount * 100 * Math.round(commissionPercent * 100)) / 10000) /
+        100
+      : 0;
+  const totalPayable = Number((computedAmount + commissionFee).toFixed(2));
 
   const cleanPhone = phone.replace(/\D/g, '').replace(/^(251|0)/, '');
   const isPhoneValid = /^[97]\d{8}$/.test(cleanPhone);
@@ -204,7 +211,7 @@ export function PaymentSheet({
 
       const order =
         activeOrder &&
-        activeOrder.amount === computedAmount &&
+        activeOrder.amount === totalPayable &&
         JSON.stringify(activeOrder.seatNumbers ?? []) ===
           JSON.stringify(selectedSeats)
           ? activeOrder
@@ -372,17 +379,21 @@ export function PaymentSheet({
                     />
                   ) : (
                     <span className="text-2xl font-extrabold text-slate-900">
-                      {formatEtb(computedAmount)}
+                      {formatEtb(totalPayable)}
                     </span>
                   )}
                 </div>
                 {selectedSeats.length > 1 && (
                   <div className="mt-1.5 text-xs font-semibold text-amber-800">
                     {seatCountMultiplier} {lang === 'am' ? 'መቀመጫዎች' : 'seats'} ×{' '}
-                    {formatEtb(unitAmount)} ETB ={' '}
-                    <span className="font-extrabold">
-                      {formatEtb(computedAmount)} ETB
-                    </span>
+                    {formatEtb(unitAmount)} ETB = {formatEtb(computedAmount)} ETB
+                  </div>
+                )}
+                {commissionFee > 0 && (
+                  <div className="mt-1 text-xs font-medium text-slate-600">
+                    {lang === 'am'
+                      ? `ታሪፍ ${formatEtb(computedAmount)} ETB + የአገልግሎት ክፍያ (${commissionPercent}%): ${formatEtb(commissionFee)} ETB · ጠቅላላ ${formatEtb(totalPayable)} ETB`
+                      : `Fare ${formatEtb(computedAmount)} ETB + TarifPay fee (${commissionPercent}%): ${formatEtb(commissionFee)} ETB · Total ${formatEtb(totalPayable)} ETB`}
                   </div>
                 )}
               </div>

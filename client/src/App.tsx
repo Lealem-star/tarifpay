@@ -1,6 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { PassengerApp } from './apps/PassengerApp';
-import { safeStorageGet, safeStorageSet } from './lib/api';
 import {
   navigateHash,
   parseHashRoute,
@@ -8,7 +7,14 @@ import {
   type ParsedRoute,
 } from './lib/router';
 import type { LegalTab } from './pages/LegalDocumentsPage';
-import type { Lang, PassengerProfile } from './types';
+import { useAppDispatch, useAppSelector } from './store/hooks';
+import { setPassenger } from './store/slices/authSlice';
+import {
+  setLandingTargetSection,
+  setLang,
+  toggleLang as toggleLangAction,
+} from './store/slices/uiSlice';
+import type { Lang } from './types';
 
 const AdminApp = lazy(() =>
   import('./apps/AdminApp').then((m) => ({ default: m.AdminApp })),
@@ -64,21 +70,12 @@ function resolveInitialRoute(): ParsedRoute {
   return parsed;
 }
 
-const LANG_KEY = 'tarifpay_lang';
-
-function getInitialLang(): Lang {
-  const saved = safeStorageGet(LANG_KEY);
-  return saved === 'en' ? 'en' : 'am';
-}
-
 export function App() {
-  const [lang, setLang] = useState<Lang>(getInitialLang);
+  const dispatch = useAppDispatch();
+  const lang = useAppSelector((s) => s.ui.lang);
+  const landingTargetSection = useAppSelector((s) => s.ui.landingTargetSection);
+  const authedPassenger = useAppSelector((s) => s.auth.passenger);
   const [routeState, setRouteState] = useState<ParsedRoute>(resolveInitialRoute);
-  const [authedPassenger, setAuthedPassenger] =
-    useState<PassengerProfile | null>(null);
-  const [landingTargetSection, setLandingTargetSection] = useState<string | null>(
-    null,
-  );
 
   useEffect(() => {
     // Keep `/` and `#/home` rendering the same home page; promote any `?driver=` search
@@ -149,27 +146,28 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const changeLang = useCallback((next: Lang) => {
-    setLang(next);
-    safeStorageSet(LANG_KEY, next);
-  }, []);
+  const changeLang = useCallback(
+    (next: Lang) => {
+      dispatch(setLang(next));
+    },
+    [dispatch],
+  );
 
   const toggleLang = useCallback(() => {
-    setLang((l) => {
-      const next: Lang = l === 'en' ? 'am' : 'en';
-      safeStorageSet(LANG_KEY, next);
-      return next;
-    });
-  }, []);
+    dispatch(toggleLangAction());
+  }, [dispatch]);
 
   const openPassengerApp = useCallback(() => {
     navigateHash('app', { driver: routeState.driverCode });
   }, [routeState.driverCode]);
 
-  const goHome = useCallback((sectionId?: string) => {
-    setLandingTargetSection(sectionId ?? null);
-    navigateHash('home');
-  }, []);
+  const goHome = useCallback(
+    (sectionId?: string) => {
+      dispatch(setLandingTargetSection(sectionId ?? null));
+      navigateHash('home');
+    },
+    [dispatch],
+  );
 
   const openLegal = useCallback((tab: LegalTab) => {
     navigateHash(tab);
@@ -233,7 +231,7 @@ export function App() {
           onToggleLang={toggleLang}
           onGoHome={goHome}
           onAuthenticated={(passenger) => {
-            setAuthedPassenger(passenger);
+            dispatch(setPassenger(passenger));
             navigateHash('app', { driver: routeState.driverCode });
           }}
         />
@@ -285,7 +283,7 @@ export function App() {
       <LandingPage
         lang={lang}
         targetSection={landingTargetSection}
-        onClearTargetSection={() => setLandingTargetSection(null)}
+        onClearTargetSection={() => dispatch(setLandingTargetSection(null))}
         onToggleLang={toggleLang}
         onOpenApp={openPassengerApp}
         onOpenContact={() => {

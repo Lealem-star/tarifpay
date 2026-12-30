@@ -1,22 +1,22 @@
 import {
-  CheckCircle2,
   Edit3,
   Eye,
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Trophy,
-  UserCheck,
-  Users,
   X,
 } from 'lucide-react';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { adminApiRequest, formatAddisDate, formatEtb } from '../../lib/api';
+import { FormEvent, useEffect, useState } from 'react';
+import { toast } from '../../components/ToastProvider';
+import { formatAddisDate, formatEtb } from '../../lib/api';
+import {
+  useGetAdminPassengersQuery,
+  useGetAdminStaffQuery,
+  useLazyGetAdminPassengerDetailQuery,
+  useSaveAdminStaffMutation,
+} from '../../store/api/tarifpayApi';
 import type {
-  AdminPassengerDetailResponse,
-  AdminPassengerItem,
-  AdminPassengersSummary,
   AdminUser,
   Lang,
   StaffPermission,
@@ -54,26 +54,62 @@ export function UsersPage({
   const canManageStaff = permissions.includes('STAFF_MANAGE');
   const canViewPassengers = permissions.includes('PASSENGERS_VIEW');
 
-  const [subTab, setSubTab] = useState<'staff' | 'passengers' | 'matrix'>(
-    canManageStaff ? 'staff' : 'passengers',
-  );
   const [search, setSearch] = useState('');
-  const [passengers, setPassengers] = useState<AdminPassengerItem[]>([]);
-  const [passengerSummary, setPassengerSummary] =
-    useState<AdminPassengersSummary | null>(null);
-  const [totalCount, setTotalCount] = useState(0);
-  const [staffList, setStaffList] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 200);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const {
+    data: passengersData,
+    isFetching: loadingPassengers,
+    error: passengersQueryError,
+    refetch: refetchPassengers,
+  } = useGetAdminPassengersQuery(
+    { search: debouncedSearch },
+    { skip: canManageStaff || !canViewPassengers },
+  );
+
+  const {
+    data: staffData,
+    isFetching: loadingStaff,
+    error: staffQueryError,
+    refetch: refetchStaff,
+  } = useGetAdminStaffQuery(undefined, { skip: !canManageStaff });
+
+  const [saveStaffMut, { isLoading: savingStaff }] = useSaveAdminStaffMutation();
+  const [
+    fetchPassengerDetail,
+    {
+      data: passengerDetail = null,
+      isFetching: detailLoading,
+      error: detailQueryError,
+    },
+  ] = useLazyGetAdminPassengerDetailQuery();
+
+  const passengers = passengersData?.passengers ?? [];
+  const passengerSummary = passengersData?.summary ?? null;
+  const staffList = staffData?.staff ?? [];
+  const loading = loadingPassengers || loadingStaff;
+  const busy = savingStaff;
+  const queryError = canManageStaff ? staffQueryError : passengersQueryError;
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Failed to load data'
+        : null;
+  const detailError =
+    detailQueryError && 'message' in detailQueryError
+      ? detailQueryError.message
+      : detailQueryError
+        ? 'Failed to load passenger details'
+        : null;
 
   // Passenger detail modal
   const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [passengerDetail, setPassengerDetail] =
-    useState<AdminPassengerDetailResponse | null>(null);
   const [detailTab, setDetailTab] = useState<'entries' | 'orders' | 'refunds'>(
     'entries',
   );
@@ -87,62 +123,19 @@ export function UsersPage({
   const [role, setRole] = useState<StaffRole>('OPERATIONS');
   const [password, setPassword] = useState('');
 
-  const loadPassengers = useCallback(async () => {
-    if (!canViewPassengers) return;
-    const qs = new URLSearchParams();
-    if (search.trim()) qs.set('search', search.trim());
-    const res = await adminApiRequest<{
-      totalCount: number;
-      summary?: AdminPassengersSummary;
-      passengers: AdminPassengerItem[];
-    }>(`/admin/passengers?${qs.toString()}`);
-    setPassengers(res.passengers);
-    setTotalCount(res.totalCount);
-    setPassengerSummary(res.summary ?? null);
-  }, [canViewPassengers, search]);
-
   async function openPassengerDetail(passengerId: string) {
     setDetailModalOpen(true);
-    setDetailLoading(true);
-    setDetailError(null);
-    setPassengerDetail(null);
     setDetailTab('entries');
-    try {
-      const res = await adminApiRequest<AdminPassengerDetailResponse>(
-        `/admin/passengers/${passengerId}`,
-      );
-      setPassengerDetail(res);
-    } catch (err) {
-      setDetailError(
-        err instanceof Error ? err.message : 'Failed to load passenger details',
-      );
-    } finally {
-      setDetailLoading(false);
-    }
+    void fetchPassengerDetail(passengerId);
   }
 
-  const loadStaff = useCallback(async () => {
-    if (!canManageStaff) return;
-    const res = await adminApiRequest<{ staff: AdminUser[] }>('/admin/staff');
-    setStaffList(res.staff);
-  }, [canManageStaff]);
-
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      await Promise.all([loadPassengers(), loadStaff()]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load data');
-    } finally {
-      setLoading(false);
+  async function loadAll() {
+    if (canManageStaff) {
+      await refetchStaff();
+    } else if (canViewPassengers) {
+      await refetchPassengers();
     }
-  }, [loadPassengers, loadStaff]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => void loadAll(), 200);
-    return () => clearTimeout(timer);
-  }, [loadAll]);
+  }
 
   function openCreateStaff() {
     setEditingStaff(null);
@@ -166,63 +159,58 @@ export function UsersPage({
 
   async function handleSaveStaff(e: FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setError(null);
-    setNotice(null);
     try {
       if (editingStaff?.id) {
-        await adminApiRequest(`/admin/staff/${editingStaff.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({
+        await saveStaffMut({
+          id: editingStaff.id,
+          body: {
             fullName: fullName.trim(),
             phone: phone.trim(),
             email: email.trim() || null,
             role,
             ...(password.trim() ? { newPassword: password.trim() } : {}),
-          }),
-        });
-        setNotice(`Updated staff account for ${fullName.trim()}.`);
+          },
+        }).unwrap();
+        toast.success(`Updated staff account for ${fullName.trim()}.`);
       } else {
-        await adminApiRequest('/admin/staff', {
-          method: 'POST',
-          body: JSON.stringify({
+        await saveStaffMut({
+          body: {
             fullName: fullName.trim(),
             phone: phone.trim(),
             email: email.trim() || null,
             role,
             password,
-          }),
-        });
-        setNotice(`Created ${ROLE_LABELS[role]} account for ${fullName.trim()}.`);
+          },
+        }).unwrap();
+        toast.success(`Created ${ROLE_LABELS[role]} account for ${fullName.trim()}.`);
       }
       setModalOpen(false);
-      await loadStaff();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save staff account');
-    } finally {
-      setBusy(false);
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to save staff account',
+      );
     }
   }
 
   async function toggleStaffActive(s: AdminUser) {
     if (!s.id) return;
     const nextActive = s.isActive === false;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
     try {
-      await adminApiRequest(`/admin/staff/${s.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isActive: nextActive }),
-      });
-      setNotice(
+      await saveStaffMut({
+        id: s.id,
+        body: { isActive: nextActive },
+      }).unwrap();
+      toast.success(
         `${s.fullName ?? s.phone} ${nextActive ? 'activated' : 'deactivated'}.`,
       );
-      await loadStaff();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update status');
-    } finally {
-      setBusy(false);
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to update status',
+      );
     }
   }
 
@@ -235,7 +223,7 @@ export function UsersPage({
           </h1>
           <p className="text-sm text-slate-500">
             {canManageStaff
-              ? 'Manage TarifPay Staff roles, review User Types, and view registered passengers'
+              ? 'Manage TarifPay staff accounts and role access'
               : 'Assist passengers and inspect passenger trip records'}
           </p>
         </div>
@@ -264,74 +252,14 @@ export function UsersPage({
         </div>
       </div>
 
-      {/* Sub-tabs */}
-      <div className="flex flex-wrap gap-2">
-        {canManageStaff && (
-          <button
-            type="button"
-            onClick={() => setSubTab('staff')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-              subTab === 'staff'
-                ? 'bg-[#0B2239] text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Staff Team ({staffList.length})
-          </button>
-        )}
-
-        {canViewPassengers && (
-          <button
-            type="button"
-            onClick={() => setSubTab('passengers')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-              subTab === 'passengers'
-                ? 'bg-[#FDB82B] text-[#2B1D00]'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Passengers ({totalCount})
-          </button>
-        )}
-
-        {canManageStaff && (
-          <button
-            type="button"
-            onClick={() => setSubTab('matrix')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-              subTab === 'matrix'
-                ? 'bg-[#0B2239] text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <UserCheck className="h-3.5 w-3.5" />
-            User Types &amp; Permissions
-          </button>
-        )}
-      </div>
-
-      {notice && (
-        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
-          <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            {notice}
-          </span>
-          <button type="button" onClick={() => setNotice(null)} className="underline">
-            Dismiss
-          </button>
-        </div>
-      )}
-
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
           {error}
         </div>
       )}
 
-      {/* Staff Team Tab */}
-      {subTab === 'staff' && canManageStaff && (
+      {/* Staff Team Table (System Admin) */}
+      {canManageStaff && (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -441,8 +369,8 @@ export function UsersPage({
         </div>
       )}
 
-      {/* Passengers Tab */}
-      {subTab === 'passengers' && canViewPassengers && (
+      {/* Passengers Table (Operational Officer) */}
+      {!canManageStaff && canViewPassengers && (
         <>
           {passengerSummary && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -612,66 +540,6 @@ export function UsersPage({
             </div>
           </div>
         </>
-      )}
-
-      {/* User Types & Staff Roles Matrix */}
-      {subTab === 'matrix' && canManageStaff && (
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            {[
-              ['Passenger', 'PASSENGER', 'Scans QR code, picks a seat, pays fare, and uses SMS OTP to view trip history & entries.'],
-              ['Driver', 'DRIVER', 'Runs trips via the Flutter app, receives fares & voice alerts, and requests withdrawals.'],
-              ['Staff', 'STAFF', 'Internal TarifPay team accessing the Staff Portal, governed by DB-checked roles & permissions.'],
-            ].map(([title, code, desc]) => (
-              <div
-                key={code}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">{title}</span>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
-                    {code}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600">{desc}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h3 className="text-sm font-bold text-slate-900">
-              Staff Role Permissions (Enforced Server-Side)
-            </h3>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                [
-                  'System Admin',
-                  'Tabs: Users & Staff, Audit Logs, Profile & System Settings (Commission & Withdrawal Switch). Sees Finance, Fleet & Campaign short reports on Dashboard.',
-                ],
-                [
-                  'CEO',
-                  'Tabs: Executive Dashboard & Profile. Sees Finance, Operations, Campaign & Audit short reports on Dashboard with Campaign & Refund approvals.',
-                ],
-                [
-                  'Operational Officer',
-                  'Tabs: Drivers, Campaigns, Passengers & Profile. Submits Refund Requests and tracks status via Dashboard short report.',
-                ],
-                [
-                  'Finance Officer',
-                  'Tabs: Transactions, Withdrawals, Refunds & Profile. Sees Fleet, Campaign & Audit short reports on Dashboard.',
-                ],
-              ].map(([rTitle, rDesc]) => (
-                <div
-                  key={rTitle}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs"
-                >
-                  <div className="font-bold text-slate-900">{rTitle}</div>
-                  <p className="mt-1 leading-relaxed text-slate-600">{rDesc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Add / Edit Staff Modal */}

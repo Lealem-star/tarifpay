@@ -6,14 +6,14 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EthiopianDatePicker } from '../../components/admin/EthiopianDatePicker';
-import { adminApiRequest } from '../../lib/api';
 import {
   formatEthiopianDateTime,
   formatEthiopianDateYmd,
 } from '../../lib/ethiopianCalendar';
-import type { AdminAuditLogsResponse, Lang } from '../../types';
+import { useGetAdminAuditLogsQuery } from '../../store/api/tarifpayApi';
+import type { Lang } from '../../types';
 
 type DateMode = 'latest' | 'single' | 'range' | 'all';
 
@@ -44,66 +44,51 @@ export function AuditLogsPage({ lang = 'en' }: AuditLogsPageProps) {
   const [actorType, setActorType] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
-  const [data, setData] = useState<AdminAuditLogsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 180);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        page: String(page),
-        pageSize: String(pageSize),
-      });
-
-      if (dateMode === 'latest') {
-        qs.set('date', 'latest');
-      } else if (dateMode === 'single' && selectedDate) {
-        qs.set('date', selectedDate);
-      } else if (dateMode === 'range') {
-        if (fromDate) qs.set('from', fromDate);
-        if (toDate) qs.set('to', toDate);
-      }
-
-      if (actorType !== 'ALL') qs.set('actorType', actorType);
-      if (statusFilter !== 'ALL') qs.set('status', statusFilter);
-      if (search.trim()) qs.set('search', search.trim());
-
-      const res = await adminApiRequest<AdminAuditLogsResponse>(
-        `/admin/audit-logs?${qs.toString()}`,
-      );
-      setData(res);
-      if (res.latestDate && !selectedDate) {
-        setSelectedDate(res.latestDate);
-      }
-      if (res.page !== page) {
-        setPage(res.page);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load audit logs');
-    } finally {
-      setLoading(false);
-    }
-  }, [
+  const {
+    data,
+    isFetching: loading,
+    error: queryError,
+    refetch,
+  } = useGetAdminAuditLogsQuery({
     page,
     pageSize,
-    dateMode,
-    selectedDate,
-    fromDate,
-    toDate,
+    date:
+      dateMode === 'latest'
+        ? 'latest'
+        : dateMode === 'single' && selectedDate
+          ? selectedDate
+          : undefined,
+    from: dateMode === 'range' && fromDate ? fromDate : undefined,
+    to: dateMode === 'range' && toDate ? toDate : undefined,
     actorType,
-    statusFilter,
-    search,
-  ]);
+    status: statusFilter,
+    search: debouncedSearch,
+  });
+
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Failed to load audit logs'
+        : null;
 
   useEffect(() => {
-    const timer = setTimeout(() => void load(), 180);
-    return () => clearTimeout(timer);
-  }, [load]);
+    if (data?.latestDate && !selectedDate) {
+      setSelectedDate(data.latestDate);
+    }
+    if (data && data.page !== page) {
+      setPage(data.page);
+    }
+  }, [data, selectedDate, page]);
 
   function resetToLatest() {
     setDateMode('latest');
@@ -136,7 +121,7 @@ export function AuditLogsPage({ lang = 'en' }: AuditLogsPageProps) {
 
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => void refetch()}
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-60"
         >

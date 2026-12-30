@@ -7,15 +7,11 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DriverPerformanceView } from '../../components/admin/DriverPerformanceView';
-import { adminApiRequest, formatEtb } from '../../lib/api';
-import type {
-  DriversSummaryStats,
-  DriverSummary,
-  Lang,
-  StaffPermission,
-} from '../../types';
+import { formatEtb } from '../../lib/api';
+import { useGetAdminDriversQuery } from '../../store/api/tarifpayApi';
+import type { Lang, StaffPermission } from '../../types';
 
 const PAGE_SIZE = 10;
 
@@ -27,50 +23,49 @@ export function DriversPage({
   permissions?: StaffPermission[];
 }) {
   const canVerifyDrivers = permissions.includes('DRIVERS_VERIFY');
-  const [drivers, setDrivers] = useState<DriverSummary[]>([]);
-  const [summary, setSummary] = useState<DriversSummaryStats | null>(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [verifiedFilter, setVerifiedFilter] = useState<'all' | 'true' | 'false'>('all');
   const [vehicleFilter, setVehicleFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        search,
-        verified: verifiedFilter,
-        vehicle: vehicleFilter,
-      });
-      const res = await adminApiRequest<{
-        summary?: DriversSummaryStats;
-        drivers: DriverSummary[];
-      }>(`/admin/drivers?${qs.toString()}`);
-      setDrivers(res.drivers);
-      if (res.summary) setSummary(res.summary);
-      setPage(1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load drivers');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, verifiedFilter, vehicleFilter]);
-
   useEffect(() => {
-    const timer = setTimeout(() => void load(), 200);
-    return () => clearTimeout(timer);
-  }, [load]);
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const {
+    data,
+    isFetching: loading,
+    error: queryError,
+    refetch,
+  } = useGetAdminDriversQuery({
+    search: debouncedSearch,
+    verified: verifiedFilter,
+    vehicle: vehicleFilter,
+  });
+
+  const drivers = data?.drivers ?? [];
+  const summary = data?.summary ?? null;
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Failed to load drivers'
+        : null;
 
   if (selectedId) {
     return (
       <DriverPerformanceView
         driverId={selectedId}
         onBack={() => setSelectedId(null)}
-        onUpdated={load}
+        onUpdated={() => {
+          void refetch();
+        }}
         lang={lang}
         canVerifyDrivers={canVerifyDrivers}
       />
@@ -147,9 +142,10 @@ export function DriversPage({
 
         <select
           value={verifiedFilter}
-          onChange={(e) =>
-            setVerifiedFilter(e.target.value as 'all' | 'true' | 'false')
-          }
+          onChange={(e) => {
+            setVerifiedFilter(e.target.value as 'all' | 'true' | 'false');
+            setPage(1);
+          }}
           className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-xs outline-none"
         >
           <option value="all">All Status</option>
@@ -159,7 +155,10 @@ export function DriversPage({
 
         <select
           value={vehicleFilter}
-          onChange={(e) => setVehicleFilter(e.target.value)}
+          onChange={(e) => {
+            setVehicleFilter(e.target.value);
+            setPage(1);
+          }}
           className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-xs outline-none"
         >
           <option value="all">All Vehicles</option>

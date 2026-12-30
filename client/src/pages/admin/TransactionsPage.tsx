@@ -1,12 +1,13 @@
 import { AlertTriangle, RefreshCw, Search } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { adminApiRequest, formatAddisDate, formatEtb } from '../../lib/api';
-import type {
-  AdminTransactionItem,
-  Lang,
-  StaffPermission,
-  TransactionCommissionSummary,
-} from '../../types';
+import { useEffect, useState } from 'react';
+import { toast } from '../../components/ToastProvider';
+import { formatAddisDate, formatEtb } from '../../lib/api';
+import {
+  useCreateRefundRequestMutation,
+  useGetAdminTransactionsQuery,
+  useUpdateTransactionStatusMutation,
+} from '../../store/api/tarifpayApi';
+import type { Lang, StaffPermission } from '../../types';
 
 export type LedgerMode = 'FARE' | 'WITHDRAWAL';
 
@@ -23,73 +24,64 @@ export function TransactionsLedgerView({
 }) {
   const canRequestRefund = permissions.includes('REFUNDS_REQUEST');
   const canViewFinance = permissions.includes('FINANCIAL_SUMMARY_VIEW');
-  const [transactions, setTransactions] = useState<AdminTransactionItem[]>([]);
-  const [commissionSummary, setCommissionSummary] =
-    useState<TransactionCommissionSummary | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 200);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const isWithdrawal = mode === 'WITHDRAWAL';
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        type: mode,
-        status: statusFilter,
-        search,
-      });
-      const res = await adminApiRequest<{
-        transactions: AdminTransactionItem[];
-        commissionSummary?: TransactionCommissionSummary;
-      }>(`/admin/transactions?${qs.toString()}`);
-      setTransactions(res.transactions);
-      setCommissionSummary(res.commissionSummary ?? null);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : isWithdrawal
-            ? 'Failed to load withdrawals'
-            : 'Failed to load transactions',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [mode, statusFilter, search, isWithdrawal]);
+  const {
+    data,
+    isFetching: loading,
+    error: queryError,
+    refetch,
+  } = useGetAdminTransactionsQuery({
+    type: mode,
+    status: statusFilter,
+    search: debouncedSearch,
+  });
 
-  useEffect(() => {
-    const timer = setTimeout(() => void load(), 200);
-    return () => clearTimeout(timer);
-  }, [load]);
+  const [createRefund] = useCreateRefundRequestMutation();
+  const [updateTxStatus] = useUpdateTransactionStatusMutation();
+
+  const transactions = data?.transactions ?? [];
+  const commissionSummary = data?.commissionSummary ?? null;
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? isWithdrawal
+          ? 'Failed to load withdrawals'
+          : 'Failed to load transactions'
+        : null;
 
   async function requestRefundForOrder(orderRef: string) {
-    setError(null);
     const reason = window.prompt(
       `Submit refund request for payment order ${orderRef}. Enter reason (min 5 characters):`,
     );
     if (reason === null) return;
     if (reason.trim().length < 5) {
-      setError('Enter a refund reason of at least 5 characters.');
+      toast.warning('Enter a refund reason of at least 5 characters.');
       return;
     }
     try {
-      await adminApiRequest('/admin/refund-requests', {
-        method: 'POST',
-        body: JSON.stringify({
-          merchOrderId: orderRef,
-          reason: reason.trim(),
-        }),
-      });
-      window.alert(
-        `Refund request submitted for ${orderRef}. Finance Officer, CEO, or System Admin can review it in the Refunds tab.`,
+      await createRefund({
+        merchOrderId: orderRef,
+        reason: reason.trim(),
+      }).unwrap();
+      toast.success(
+        `Refund request submitted for ${orderRef}. Review it in the Refunds tab.`,
       );
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Could not submit refund request',
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Could not submit refund request',
       );
     }
   }
@@ -98,7 +90,6 @@ export function TransactionsLedgerView({
     id: string,
     status: 'PROCESSING' | 'COMPLETED' | 'FAILED',
   ) {
-    setError(null);
     let reference: string | undefined;
     let reason: string | undefined;
 
@@ -108,7 +99,7 @@ export function TransactionsLedgerView({
       );
       if (refInput === null) return;
       if (refInput.trim().length < 3) {
-        setError(
+        toast.warning(
           'A verified transfer or payout reference (min 3 characters) is required to mark a withdrawal COMPLETED.',
         );
         return;
@@ -124,13 +115,14 @@ export function TransactionsLedgerView({
     }
 
     try {
-      await adminApiRequest(`/admin/transactions/${id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status, reference, reason }),
-      });
-      await load();
+      await updateTxStatus({ id, status, reference, reason }).unwrap();
+      toast.success(`Withdrawal marked ${status}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Status update failed');
+      toast.error(
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Status update failed',
+      );
     }
   }
 
@@ -150,7 +142,7 @@ export function TransactionsLedgerView({
 
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => void refetch()}
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60"
         >
@@ -201,7 +193,7 @@ export function TransactionsLedgerView({
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>
-            Commission agreement is not configured yet. Live AddisPay payments remain blocked until Super Admin saves a commission split in Settings.
+            Commission agreement is not configured yet. Live AddisPay payments remain blocked until Finance Officer saves the commission rate in Settings.
           </span>
         </div>
       )}

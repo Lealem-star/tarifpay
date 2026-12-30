@@ -14,8 +14,10 @@ import {
   User,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { apiRequest, formatAddisDate, formatEtb, tr } from '../../lib/api';
+import { useState } from 'react';
+import { toast } from '../../components/ToastProvider';
+import { formatAddisDate, formatEtb, tr } from '../../lib/api';
+import { useGetPassengerEntriesQuery } from '../../store/api/tarifpayApi';
 import type {
   Lang,
   PassengerEntriesResponse,
@@ -200,7 +202,10 @@ export function PassengerProfilePage({
           <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
             <button
               type="button"
-              onClick={() => onChangeLang('am')}
+              onClick={() => {
+                onChangeLang('am');
+                toast.info('ቋንቋ ወደ አማርኛ ተቀይሯል።');
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                 lang === 'am'
                   ? 'bg-[#FDB82B] text-[#2B1D00] shadow-2xs'
@@ -211,7 +216,10 @@ export function PassengerProfilePage({
             </button>
             <button
               type="button"
-              onClick={() => onChangeLang('en')}
+              onClick={() => {
+                onChangeLang('en');
+                toast.info('App language set to English.');
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                 lang === 'en'
                   ? 'bg-[#FDB82B] text-[#2B1D00] shadow-2xs'
@@ -345,30 +353,19 @@ function EntryStatusBadge({ status, lang }: { status: string; lang: Lang }) {
 }
 
 export function PassengerEntriesPage({ lang }: { lang: Lang }) {
-  const [data, setData] = useState<PassengerEntriesResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data,
+    isFetching: loading,
+    error: queryError,
+    refetch: loadEntries,
+  } = useGetPassengerEntriesQuery();
 
-  const loadEntries = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiRequest<PassengerEntriesResponse>(
-        '/campaigns/passenger/entries',
-      );
-      setData(res);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to load your entries.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadEntries();
-  }, [loadEntries]);
+  const error =
+    queryError && 'message' in queryError
+      ? queryError.message
+      : queryError
+        ? 'Unable to load your entries.'
+        : null;
 
   if (loading && !data) {
     return (

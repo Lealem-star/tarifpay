@@ -57,73 +57,74 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
   anyOf?: StaffPermission[];
 }> = [
-  {
-    id: 'dashboard',
-    label: 'Dashboard',
-    icon: LayoutDashboard,
-    anyOf: ['DASHBOARD_VIEW'],
-  },
-  {
-    id: 'campaigns',
-    label: 'Campaigns',
-    icon: Trophy,
-    anyOf: ['CAMPAIGNS_VIEW'],
-  },
-  {
-    id: 'drivers',
-    label: 'Drivers',
-    icon: Users,
-    anyOf: ['DRIVERS_VIEW'],
-  },
-  {
-    id: 'transactions',
-    label: 'Transactions',
-    icon: ArrowLeftRight,
-    anyOf: ['TRANSACTIONS_VIEW'],
-  },
-  {
-    id: 'withdrawals',
-    label: 'Withdrawals',
-    icon: Banknote,
-    anyOf: ['WITHDRAWALS_RECONCILE'],
-  },
-  {
-    id: 'refunds',
-    label: 'Refunds',
-    icon: RotateCcw,
-    anyOf: ['REFUNDS_REQUEST', 'REFUNDS_APPROVE'],
-  },
-  {
-    id: 'users',
-    label: 'Users & Staff',
-    icon: ShieldCheck,
-    anyOf: ['STAFF_MANAGE', 'PASSENGERS_VIEW'],
-  },
-  {
-    id: 'profile',
-    label: 'Profile',
-    icon: User,
-  },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: Settings,
-  },
-  {
-    id: 'audit-logs',
-    label: 'Audit Logs',
-    icon: FileText,
-    anyOf: ['AUDIT_LOGS_VIEW'],
-  },
-];
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+      anyOf: ['DASHBOARD_VIEW'],
+    },
+    {
+      id: 'campaigns',
+      label: 'Campaigns',
+      icon: Trophy,
+      anyOf: ['CAMPAIGNS_VIEW'],
+    },
+    {
+      id: 'drivers',
+      label: 'Drivers',
+      icon: Users,
+      anyOf: ['DRIVERS_VIEW'],
+    },
+    {
+      id: 'transactions',
+      label: 'Transactions',
+      icon: ArrowLeftRight,
+      anyOf: ['TRANSACTIONS_VIEW'],
+    },
+    {
+      id: 'withdrawals',
+      label: 'Withdrawals',
+      icon: Banknote,
+      anyOf: ['WITHDRAWALS_RECONCILE'],
+    },
+    {
+      id: 'refunds',
+      label: 'Refunds',
+      icon: RotateCcw,
+      anyOf: ['REFUNDS_REQUEST', 'REFUNDS_APPROVE'],
+    },
+    {
+      id: 'users',
+      label: 'Users & Staff',
+      icon: ShieldCheck,
+      anyOf: ['STAFF_MANAGE', 'PASSENGERS_VIEW'],
+    },
+    {
+      id: 'profile',
+      label: 'Profile',
+      icon: User,
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: Settings,
+      anyOf: ['SETTINGS_MANAGE', 'FINANCIAL_SETTINGS_MANAGE'],
+    },
+    {
+      id: 'audit-logs',
+      label: 'Audit Logs',
+      icon: FileText,
+      anyOf: ['AUDIT_LOGS_VIEW'],
+    },
+  ];
 
 // Task-exclusive sidebar tabs per staff role:
 // Tasks owned by other roles appear as short reports on Dashboard instead of tabs.
 export const OWNED_TABS_BY_ROLE: Record<StaffRole, AdminPage[]> = {
-  OPERATIONS: ['dashboard', 'drivers', 'campaigns', 'users', 'profile', 'settings'],
-  FINANCE: ['dashboard', 'transactions', 'withdrawals', 'refunds', 'profile', 'settings'],
-  SUPER_ADMIN: ['dashboard', 'users', 'audit-logs', 'profile', 'settings'],
-  CEO: ['dashboard', 'profile', 'settings'],
+  OPERATIONS: ['dashboard', 'drivers', 'campaigns', 'users', 'profile'],
+  FINANCE: ['dashboard', 'transactions', 'withdrawals', 'refunds', 'settings', 'profile'],
+  SUPER_ADMIN: ['dashboard', 'users', 'audit-logs', 'settings', 'profile'],
+  CEO: ['dashboard', 'profile'],
 };
 
 export function Sidebar({
@@ -135,7 +136,7 @@ export function Sidebar({
   open,
   onClose,
 }: SidebarProps) {
-  const ownedTabs = new Set(OWNED_TABS_BY_ROLE[adminRole] ?? ['dashboard', 'settings']);
+  const ownedTabs = new Set(OWNED_TABS_BY_ROLE[adminRole] ?? ['dashboard', 'profile']);
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (!ownedTabs.has(item.id)) return false;
     if (!item.anyOf || item.anyOf.length === 0) return true;
@@ -153,9 +154,8 @@ export function Sidebar({
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-full w-68 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:shrink-0 lg:translate-x-0 ${
-          open ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 flex h-full w-68 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:shrink-0 lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'
+          }`}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
@@ -165,9 +165,8 @@ export function Sidebar({
               className="h-10 w-auto object-contain"
             />
             <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                ROLE_BADGE_CLASSES[adminRole] ?? 'bg-amber-100 text-amber-900'
-              }`}
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${ROLE_BADGE_CLASSES[adminRole] ?? 'bg-amber-100 text-amber-900'
+                }`}
             >
               {ROLE_BADGE_LABELS[adminRole] ?? 'Staff'}
             </span>
@@ -193,11 +192,10 @@ export function Sidebar({
                   onNavigate(id);
                   onClose();
                 }}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                  active
-                    ? 'bg-[#FDB82B] text-[#2B1D00] shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${active
+                  ? 'bg-[#FDB82B] text-[#2B1D00] shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
               >
                 <Icon className="h-4.5 w-4.5" />
                 {resolvedLabel}
