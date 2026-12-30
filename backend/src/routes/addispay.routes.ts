@@ -47,6 +47,16 @@ function cleanDriverCode(raw: string): string {
   return raw.trim().replace(/^(?:TP|LK)-/i, '').replace(/\s+/g, '');
 }
 
+function appendOrderParamToRedirect(
+  rawUrl: string | undefined,
+  merchOrderId: string,
+): string | undefined {
+  if (!rawUrl) return undefined;
+  if (rawUrl.includes('merchOrderId=')) return rawUrl;
+  const separator = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${separator}merchOrderId=${encodeURIComponent(merchOrderId)}`;
+}
+
 /**
  * Creates a pending PaymentOrder in TiDB and initializes an AddisPay Checkout API v2 order.
  * If the passenger provides their phone number during checkout, links/creates their Passenger profile
@@ -195,7 +205,7 @@ addispayRouter.post(
       amount: fareAmount,
       phone: input.phone ?? '911000000',
       fullName: input.fullName,
-      redirectUrl: input.redirectUrl,
+      redirectUrl: appendOrderParamToRedirect(input.redirectUrl, merchOrderId),
     });
 
     const order = await prisma.paymentOrder.create({
@@ -253,13 +263,18 @@ addispayRouter.post(
         '',
     ).trim();
 
-    const statusRaw = String(
+    const outcomeHint = String(req.query.outcome ?? '')
+      .trim()
+      .toLowerCase();
+
+    const rawStatusField =
       dataObj.status ??
-        body.status ??
-        dataObj.payment_status ??
-        body.payment_status ??
-        'success',
-    ).toLowerCase();
+      body.status ??
+      dataObj.payment_status ??
+      body.payment_status;
+    const statusRaw = rawStatusField
+      ? String(rawStatusField).trim().toLowerCase()
+      : '';
 
     const transId =
       typeof dataObj.uuid === 'string'
@@ -272,12 +287,48 @@ addispayRouter.post(
       throw new HttpError(400, 'Missing tx_ref / merchOrderId.');
     }
 
-    if (
-      statusRaw === 'success' ||
-      statusRaw === 'completed' ||
-      statusRaw === 'paid' ||
-      statusRaw === 'pay_success'
-    ) {
+    const isRefundStatus =
+      statusRaw === 'refunded' ||
+      statusRaw === 'reversed' ||
+      statusRaw === 'chargeback';
+
+    const isFailureStatus =
+      outcomeHint === 'error' ||
+      statusRaw === 'failed' ||
+      statusRaw === 'error' ||
+      statusRaw === 'cancelled' ||
+      statusRaw === 'canceled' ||
+      statusRaw === 'expired';
+
+    const isSuccessStatus =
+      !isFailureStatus &&
+      !isRefundStatus &&
+      (statusRaw === 'success' ||
+        statusRaw === 'completed' ||
+        statusRaw === 'paid' ||
+        statusRaw === 'pay_success' ||
+        (outcomeHint === 'success' && statusRaw === ''));
+
+    if (isRefundStatus) {
+      await invalidateEntriesForPaymentOrder({
+        merchOrderId,
+        reason: `Gateway webhook status: ${statusRaw}`,
+        adminEmail: 'SYSTEM',
+        ip: req.ip ?? null,
+      }).catch(() => undefined);
+    } else if (isFailureStatus) {
+      await prisma.paymentOrder.updateMany({
+        where: { merchOrderId, status: 'PENDING' },
+        data: { status: 'FAILED' },
+      });
+      recordAuditLog({
+        actorType: 'SYSTEM',
+        action: 'ADDISPAY_NOTIFY_FAILED',
+        status: 'FAILURE',
+        req,
+        details: `${merchOrderId} (${statusRaw || outcomeHint})`,
+      });
+    } else if (isSuccessStatus) {
       await settlePaymentOrder(merchOrderId, transId);
       recordAuditLog({
         actorType: 'SYSTEM',
@@ -286,21 +337,13 @@ addispayRouter.post(
         req,
         details: merchOrderId,
       });
-    } else if (
-      statusRaw === 'refunded' ||
-      statusRaw === 'reversed' ||
-      statusRaw === 'chargeback'
-    ) {
-      await invalidateEntriesForPaymentOrder({
-        merchOrderId,
-        reason: `Gateway webhook status: ${statusRaw}`,
-        adminEmail: 'SYSTEM',
-        ip: req.ip ?? null,
-      }).catch(() => undefined);
-    } else if (statusRaw === 'failed' || statusRaw === 'error' || statusRaw === 'cancelled') {
-      await prisma.paymentOrder.updateMany({
-        where: { merchOrderId, status: 'PENDING' },
-        data: { status: 'FAILED' },
+    } else {
+      recordAuditLog({
+        actorType: 'SYSTEM',
+        action: 'ADDISPAY_NOTIFY_IGNORED',
+        status: 'FAILURE',
+        req,
+        details: `${merchOrderId} (unrecognized status: ${statusRaw || 'empty'})`,
       });
     }
 

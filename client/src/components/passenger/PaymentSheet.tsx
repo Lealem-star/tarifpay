@@ -238,7 +238,7 @@ export function PaymentSheet({
 
       if (order.mode === 'live' && order.checkoutUrl) {
         setPhase('live_checkout');
-        window.open(order.checkoutUrl, '_blank', 'noopener,noreferrer');
+        window.location.assign(order.checkoutUrl);
         return;
       }
 

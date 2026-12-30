@@ -42,8 +42,26 @@ export function isAddisPayPayoutEnabled(): boolean {
   return env.ADDISPAY_PAYOUT_ENABLED === 'true' && isAddisPayLiveConfigured();
 }
 
+function buildCheckoutRedirectUrl(
+  rawUrl: string | undefined,
+  uuid: string,
+): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  return trimmed.includes(uuid) ? trimmed : `${trimmed}/${uuid}`;
+}
+
+function buildCallbackUrl(
+  baseNotifyUrl: string,
+  outcome: 'success' | 'error',
+): string {
+  const separator = baseNotifyUrl.includes('?') ? '&' : '?';
+  return `${baseNotifyUrl}${separator}outcome=${outcome}`;
+}
+
 /**
- * Calls AddisPay Checkout API v2 (`POST /checkout-api/v2/create-order`) in live mode,
+ * Calls AddisPay Hosted Checkout API v2 (`POST /checkout-api/v2/create-order`) in live mode,
  * or returns a deterministic sandbox payload when `ADDISPAY_MODE=sandbox_mock`.
  */
 export async function createAddisPayOrder(
@@ -67,8 +85,11 @@ export async function createAddisPayOrder(
     data: {
       redirect_url: input.redirectUrl || env.ADDISPAY_REDIRECT_URL,
       success_callback_url:
-        input.successCallbackUrl || env.ADDISPAY_NOTIFY_URL,
-      error_callback_url: input.errorCallbackUrl || env.ADDISPAY_NOTIFY_URL,
+        input.successCallbackUrl ||
+        buildCallbackUrl(env.ADDISPAY_NOTIFY_URL, 'success'),
+      error_callback_url:
+        input.errorCallbackUrl ||
+        buildCallbackUrl(env.ADDISPAY_NOTIFY_URL, 'error'),
       order_reason: input.title,
       currency: 'ETB',
       first_name: firstName,
@@ -109,9 +130,12 @@ export async function createAddisPayOrder(
   };
 
   const uuid = data.data?.uuid || data.uuid;
-  const checkoutUrl = data.data?.checkout_url || data.checkout_url || null;
+  const rawCheckoutUrl = data.data?.checkout_url || data.checkout_url;
+  const checkoutUrl = uuid
+    ? buildCheckoutRedirectUrl(rawCheckoutUrl, uuid)
+    : null;
 
-  if (!res.ok || !uuid) {
+  if (!res.ok || !uuid || !checkoutUrl) {
     throw new AddisPayGatewayError(
       502,
       data.message || `AddisPay create-order failed (${res.status})`,
