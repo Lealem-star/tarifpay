@@ -628,6 +628,93 @@ adminRouter.patch(
   }),
 );
 
+interface PassengerStatsSummary {
+  validEntries: number;
+  invalidatedEntries: number;
+  winnerEntries: number;
+  totalEntries: number;
+  paidOrdersCount: number;
+  refundCount: number;
+  lastRideAt: string | null;
+}
+
+async function getPassengerStatsMap(
+  passengerIds: string[],
+): Promise<Map<string, PassengerStatsSummary>> {
+  const statsMap = new Map<string, PassengerStatsSummary>();
+  if (passengerIds.length === 0) return statsMap;
+
+  for (const id of passengerIds) {
+    statsMap.set(id, {
+      validEntries: 0,
+      invalidatedEntries: 0,
+      winnerEntries: 0,
+      totalEntries: 0,
+      paidOrdersCount: 0,
+      refundCount: 0,
+      lastRideAt: null,
+    });
+  }
+
+  const [entryGroups, orderGroups, refundGroups] = await Promise.all([
+    prisma.campaignEntry.groupBy({
+      by: ['passengerId', 'status'],
+      where: {
+        passengerId: { in: passengerIds },
+        participantType: 'PASSENGER',
+      },
+      _count: { _all: true },
+    }),
+    prisma.paymentOrder.groupBy({
+      by: ['passengerId'],
+      where: {
+        passengerId: { in: passengerIds },
+        status: { in: ['PAID', 'PARTIALLY_REFUNDED'] },
+      },
+      _count: { _all: true },
+      _max: { paidAt: true },
+    }),
+    prisma.refundRequest.groupBy({
+      by: ['passengerId'],
+      where: { passengerId: { in: passengerIds } },
+      _count: { _all: true },
+    }),
+  ]);
+
+  for (const row of entryGroups) {
+    if (!row.passengerId) continue;
+    const target = statsMap.get(row.passengerId);
+    if (!target) continue;
+    const count = row._count._all;
+    target.totalEntries += count;
+    if (row.status === 'VALID') {
+      target.validEntries += count;
+    } else if (row.status === 'INVALIDATED') {
+      target.invalidatedEntries += count;
+    } else if (row.status === 'SELECTED' || row.status === 'WINNER_CONFIRMED') {
+      target.winnerEntries += count;
+      target.validEntries += count;
+    }
+  }
+
+  for (const row of orderGroups) {
+    if (!row.passengerId) continue;
+    const target = statsMap.get(row.passengerId);
+    if (!target) continue;
+    target.paidOrdersCount = row._count._all;
+    target.lastRideAt = row._max.paidAt ? row._max.paidAt.toISOString() : null;
+  }
+
+  for (const row of refundGroups) {
+    if (!row.passengerId) continue;
+    const target = statsMap.get(row.passengerId);
+    if (!target) continue;
+    target.refundCount = row._count._all;
+  }
+
+  return statsMap;
+}
+
 adminRouter.get(
   '/passengers',
   requirePermission('PASSENGERS_VIEW'),
@@ -641,31 +728,193 @@ adminRouter.get(
       ];
     }
 
-    const [totalCount, passengers] = await Promise.all([
-      prisma.passenger.count({ where }),
-      prisma.passenger.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        take: 150,
-        select: {
-          id: true,
-          fullName: true,
-          phone: true,
-          totalTrips: true,
-          totalSpent: true,
-          coinsBalance: true,
-          createdAt: true,
-        },
-      }),
-    ]);
+    const [totalCount, passengers, platformTotals, totalValidEntries] =
+      await Promise.all([
+        prisma.passenger.count({ where }),
+        prisma.passenger.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          take: 150,
+          select: {
+            id: true,
+            fullName: true,
+            phone: true,
+            totalTrips: true,
+            totalSpent: true,
+            coinsBalance: true,
+            lifetimeCoins: true,
+            createdAt: true,
+          },
+        }),
+        prisma.passenger.aggregate({
+          where,
+          _sum: { totalTrips: true, totalSpent: true },
+        }),
+        prisma.campaignEntry.count({
+          where: {
+            participantType: 'PASSENGER',
+            status: { in: ['VALID', 'SELECTED', 'WINNER_CONFIRMED'] },
+          },
+        }),
+      ]);
+
+    const statsMap = await getPassengerStatsMap(passengers.map((p) => p.id));
 
     res.json({
       totalCount,
-      passengers: passengers.map((p) => ({
-        ...p,
-        phone: maskPhoneForRole(p.phone, req.adminRole),
-        totalSpent: Number(p.totalSpent),
-        createdAt: p.createdAt.toISOString(),
+      summary: {
+        totalPassengers: totalCount,
+        totalPaidTrips: platformTotals._sum.totalTrips ?? 0,
+        totalSpent: Number(platformTotals._sum.totalSpent ?? 0),
+        totalValidEntries,
+      },
+      passengers: passengers.map((p) => {
+        const stats = statsMap.get(p.id);
+        return {
+          ...p,
+          phone: maskPhoneForRole(p.phone, req.adminRole),
+          totalSpent: Number(p.totalSpent),
+          createdAt: p.createdAt.toISOString(),
+          validEntries: stats?.validEntries ?? 0,
+          invalidatedEntries: stats?.invalidatedEntries ?? 0,
+          winnerEntries: stats?.winnerEntries ?? 0,
+          totalEntries: stats?.totalEntries ?? 0,
+          paidOrdersCount: stats?.paidOrdersCount ?? 0,
+          refundCount: stats?.refundCount ?? 0,
+          lastRideAt: stats?.lastRideAt ?? null,
+        };
+      }),
+    });
+  }),
+);
+
+adminRouter.get(
+  '/passengers/:id',
+  requirePermission('PASSENGERS_VIEW'),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    const passenger = await prisma.passenger.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        fullName: true,
+        phone: true,
+        totalTrips: true,
+        totalSpent: true,
+        coinsBalance: true,
+        lifetimeCoins: true,
+        createdAt: true,
+      },
+    });
+    if (!passenger) {
+      throw new HttpError(404, 'Passenger not found.');
+    }
+
+    const [statsMap, recentEntries, recentOrders, refundRequests] =
+      await Promise.all([
+        getPassengerStatsMap([passenger.id]),
+        prisma.campaignEntry.findMany({
+          where: {
+            passengerId: passenger.id,
+            participantType: 'PASSENGER',
+          },
+          orderBy: { issuedAt: 'desc' },
+          take: 50,
+          include: {
+            campaign: {
+              select: { id: true, name: true, code: true, status: true },
+            },
+          },
+        }),
+        prisma.paymentOrder.findMany({
+          where: { passengerId: passenger.id },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+          include: {
+            driver: {
+              select: {
+                id: true,
+                fullName: true,
+                driverCode: true,
+                plateNumber: true,
+                carModel: true,
+              },
+            },
+            trip: {
+              select: {
+                id: true,
+                route: { select: { fromName: true, toName: true } },
+              },
+            },
+            _count: { select: { campaignEntries: true } },
+          },
+        }),
+        prisma.refundRequest.findMany({
+          where: { passengerId: passenger.id },
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+        }),
+      ]);
+
+    const stats = statsMap.get(passenger.id);
+
+    res.json({
+      passenger: {
+        ...passenger,
+        phone: maskPhoneForRole(passenger.phone, req.adminRole),
+        totalSpent: Number(passenger.totalSpent),
+        createdAt: passenger.createdAt.toISOString(),
+        validEntries: stats?.validEntries ?? 0,
+        invalidatedEntries: stats?.invalidatedEntries ?? 0,
+        winnerEntries: stats?.winnerEntries ?? 0,
+        totalEntries: stats?.totalEntries ?? 0,
+        paidOrdersCount: stats?.paidOrdersCount ?? 0,
+        refundCount: stats?.refundCount ?? 0,
+        lastRideAt: stats?.lastRideAt ?? null,
+      },
+      recentEntries: recentEntries.map((e) => ({
+        id: e.id,
+        publicEntryNumber: e.publicEntryNumber,
+        campaignId: e.campaignId,
+        campaignName: e.campaign.name,
+        campaignCode: e.campaign.code,
+        campaignStatus: e.campaign.status,
+        status: e.status,
+        seatNumber: e.seatNumber,
+        seatsInPurchase: e.seatsInPurchase,
+        paymentReference: e.paymentReference,
+        routeReference: e.routeReference,
+        vehicleReference: e.vehicleReference,
+        issuedAt: e.issuedAt.toISOString(),
+        invalidationReason: e.invalidationReason,
+        invalidatedAt: e.invalidatedAt ? e.invalidatedAt.toISOString() : null,
+      })),
+      recentOrders: recentOrders.map((o) => ({
+        id: o.id,
+        merchOrderId: o.merchOrderId,
+        amount: Number(o.amount),
+        refundedAmount: Number(o.refundedAmount),
+        seatNumber: o.seatNumber,
+        status: o.status,
+        paidAt: o.paidAt ? o.paidAt.toISOString() : null,
+        createdAt: o.createdAt.toISOString(),
+        driverName: o.driver.fullName,
+        driverCode: o.driver.driverCode,
+        plateNumber: o.driver.plateNumber,
+        carModel: o.driver.carModel,
+        routeName: o.trip.route
+          ? `${o.trip.route.fromName} → ${o.trip.route.toName}`
+          : null,
+        entriesCount: o._count.campaignEntries,
+      })),
+      refundRequests: refundRequests.map((r) => ({
+        id: r.id,
+        merchOrderId: r.merchOrderId,
+        grossAmount: Number(r.grossAmount),
+        status: r.status,
+        reason: r.reason,
+        transferReference: r.transferReference,
+        createdAt: r.createdAt.toISOString(),
       })),
     });
   }),

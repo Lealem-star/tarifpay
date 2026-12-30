@@ -351,17 +351,12 @@ export function CampaignsPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Campaigns &amp; Lottery Entries
-          </h1>
-          <p className="text-sm text-slate-500">
-            Manage configurable campaigns, passenger/driver entries, reconciliation, fair draws, and legal approval gates
-          </p>
-        </div>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="min-w-0 text-xl sm:text-2xl font-bold text-slate-900 truncate">
+          Campaigns &amp; Lottery Entries
+        </h1>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => void loadAll()}

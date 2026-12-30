@@ -233,7 +233,68 @@ export interface AdminPassengerItem {
   totalTrips: number;
   totalSpent: number;
   coinsBalance: number;
+  lifetimeCoins?: number;
   createdAt: string;
+  validEntries: number;
+  invalidatedEntries: number;
+  winnerEntries: number;
+  totalEntries: number;
+  paidOrdersCount: number;
+  refundCount: number;
+  lastRideAt: string | null;
+}
+
+export interface AdminPassengersSummary {
+  totalPassengers: number;
+  totalPaidTrips: number;
+  totalSpent: number;
+  totalValidEntries: number;
+}
+
+export interface AdminPassengerDetailResponse {
+  passenger: AdminPassengerItem;
+  recentEntries: Array<{
+    id: string;
+    publicEntryNumber: string;
+    campaignId: string;
+    campaignName: string;
+    campaignCode: string;
+    campaignStatus: string;
+    status: CampaignEntryStatus;
+    seatNumber: number | null;
+    seatsInPurchase: number;
+    paymentReference: string | null;
+    routeReference: string | null;
+    vehicleReference: string | null;
+    issuedAt: string;
+    invalidationReason: string | null;
+    invalidatedAt: string | null;
+  }>;
+  recentOrders: Array<{
+    id: string;
+    merchOrderId: string;
+    amount: number;
+    refundedAmount: number;
+    seatNumber: number | null;
+    status: string;
+    paidAt: string | null;
+    createdAt: string;
+    driverName: string;
+    driverCode: string;
+    plateNumber: string;
+    carModel: string;
+    routeName: string | null;
+    entriesCount: number;
+  }>;
+  refundRequests: Array<{
+    id: string;
+    merchOrderId: string;
+    grossAmount: number;
+    status: string;
+    reason: string;
+    transferReference: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface SecurityChecklistResponse {

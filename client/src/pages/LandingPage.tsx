@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   ShieldCheck,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -142,6 +143,19 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function getBannerTag(action: BannerSlide['action'], isAm: boolean): string {
+  switch (action) {
+    case 'rewards':
+      return isAm ? 'የሽልማት ዘመቻ' : 'Rewards Campaign';
+    case 'join':
+      return isAm ? 'ዲጂታል ጉዞ' : 'Cashless Ride';
+    case 'drivers':
+      return isAm ? 'ለአሽከርካሪዎች' : 'For Drivers';
+    default:
+      return isAm ? 'ልዩ ማስታወቂያ' : 'Announcement';
+  }
+}
+
 /**
  * Observes a container once via IntersectionObserver and fails open (always visible)
  * if reduced motion is enabled, IntersectionObserver is unavailable, or an error occurs.
@@ -267,6 +281,8 @@ export function LandingPage({
   const [loadedSlideIds, setLoadedSlideIds] = useState<string[]>([]);
   const [apiBanners, setApiBanners] = useState<BannerSlide[] | null>(null);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [slideDirection, setSlideDirection] = useState<'next' | 'prev'>('next');
+  const [slideEpochs, setSlideEpochs] = useState<Record<string, number>>({});
   const [isBannerPaused, setIsBannerPaused] = useState(false);
   const [isBannerHovered, setIsBannerHovered] = useState(false);
   const [isBannerFocused, setIsBannerFocused] = useState(false);
@@ -329,6 +345,21 @@ export function LandingPage({
   const activeSlideDurationMs =
     (visibleSlides[safeSlideIdx]?.durationSeconds ?? 5) * 1000;
 
+  const activateSlide = (nextIdx: number, dir: 'next' | 'prev') => {
+    const len = visibleSlides.length;
+    if (len === 0) return;
+    const normalized = ((nextIdx % len) + len) % len;
+    const target = visibleSlides[normalized];
+    setSlideDirection(dir);
+    setActiveSlideIdx(normalized);
+    if (target) {
+      setSlideEpochs((prev) => ({
+        ...prev,
+        [target.id]: (prev[target.id] ?? 0) + 1,
+      }));
+    }
+  };
+
   useEffect(() => {
     if (
       visibleSlides.length <= 1 ||
@@ -340,13 +371,22 @@ export function LandingPage({
       return undefined;
     }
     const timer = window.setTimeout(() => {
-      setActiveSlideIdx((prev) => (prev + 1) % visibleSlides.length);
+      const nextIdx = (safeSlideIdx + 1) % visibleSlides.length;
+      const target = visibleSlides[nextIdx];
+      setSlideDirection('next');
+      setActiveSlideIdx(nextIdx);
+      if (target) {
+        setSlideEpochs((prev) => ({
+          ...prev,
+          [target.id]: (prev[target.id] ?? 0) + 1,
+        }));
+      }
     }, activeSlideDurationMs);
     return () => window.clearTimeout(timer);
   }, [
     safeSlideIdx,
     activeSlideDurationMs,
-    visibleSlides.length,
+    visibleSlides,
     isBannerPaused,
     isBannerHovered,
     isBannerFocused,
@@ -576,7 +616,7 @@ export function LandingPage({
         }
       `}</style>
 
-      {/* TOP CAMPAIGN BANNER SLIDER (compact bar above navbar; renders only loaded slides) */}
+      {/* TOP CAMPAIGN BANNER SLIDER (compact animated strip above navbar; renders only loaded slides) */}
       {visibleSlides.length > 0 && (
         <section
           aria-roledescription="carousel"
@@ -589,6 +629,16 @@ export function LandingPage({
               setIsBannerFocused(false);
             }
           }}
+          onKeyDown={(e) => {
+            if (visibleSlides.length <= 1) return;
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              activateSlide(safeSlideIdx - 1, 'prev');
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              activateSlide(safeSlideIdx + 1, 'next');
+            }
+          }}
           onTouchStart={(e) => {
             bannerTouchStartX.current = e.touches[0]?.clientX ?? null;
           }}
@@ -599,16 +649,57 @@ export function LandingPage({
             if (startX === null || endX === undefined || visibleSlides.length <= 1) return;
             const deltaX = endX - startX;
             if (Math.abs(deltaX) < 40) return;
-            setActiveSlideIdx((prev) =>
-              deltaX < 0
-                ? (prev + 1) % visibleSlides.length
-                : (prev - 1 + visibleSlides.length) % visibleSlides.length,
-            );
+            if (deltaX < 0) {
+              activateSlide(safeSlideIdx + 1, 'next');
+            } else {
+              activateSlide(safeSlideIdx - 1, 'prev');
+            }
           }}
-          className="relative w-full h-[108px] sm:h-[84px] md:h-[88px] overflow-hidden bg-[#07182B] text-white border-b border-white/10 touch-pan-y select-none"
+          className={`relative w-full ${
+            visibleSlides.length > 1 ? 'h-[124px]' : 'h-[112px]'
+          } sm:h-[96px] lg:h-[104px] overflow-hidden bg-gradient-to-r from-[#051220] via-[#07182B] to-[#0B2239] text-white border-b border-[#F59E0B]/20 touch-pan-y select-none ${
+            isBannerPaused ? 'tp-banner-paused' : ''
+          }`}
         >
+          {/* Coordinated Ambient Background Layers */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-20 -top-16 h-56 w-88 rounded-full bg-[radial-gradient(circle,rgba(245,158,11,0.18)_0%,rgba(217,119,6,0.06)_50%,transparent_75%)] blur-xl tp-banner-ambient"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-44 w-96 rounded-full bg-[radial-gradient(ellipse,rgba(245,158,11,0.1)_0%,transparent_70%)] blur-lg"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-36 bg-gradient-to-r from-transparent via-[#F59E0B]/12 to-transparent tp-banner-streak"
+          />
+          <span
+            aria-hidden="true"
+            style={{ animationDelay: '0s' }}
+            className="pointer-events-none absolute left-[18%] top-[24%] h-1 w-1 rounded-full bg-[#FCD34D]/60 tp-banner-particle"
+          />
+          <span
+            aria-hidden="true"
+            style={{ animationDelay: '1.8s' }}
+            className="pointer-events-none absolute left-[42%] top-[72%] h-1.5 w-1.5 rounded-full bg-[#F59E0B]/45 tp-banner-particle"
+          />
+          <span
+            aria-hidden="true"
+            style={{ animationDelay: '3.4s' }}
+            className="pointer-events-none absolute left-[64%] top-[22%] h-1 w-1 rounded-full bg-[#FCD34D]/55 tp-banner-particle"
+          />
+          <span
+            aria-hidden="true"
+            style={{ animationDelay: '4.6s' }}
+            className="pointer-events-none hidden sm:block absolute left-[82%] top-[68%] h-1 w-1 rounded-full bg-[#F59E0B]/50 tp-banner-particle"
+          />
+
           {visibleSlides.map((slide, idx) => {
             const isCurrent = idx === safeSlideIdx;
+            const epoch = slideEpochs[slide.id] ?? 0;
+            const hasAction =
+              slide.action !== 'none' && Boolean(slide.buttonEn || slide.buttonAm);
             const handleSlideAction = () => {
               if (slide.action === 'rewards') scrollToSection('rewards');
               else if (slide.action === 'join') onOpenApp();
@@ -621,49 +712,111 @@ export function LandingPage({
                 className={`absolute inset-0 ${
                   reduceMotion ? '' : 'transition-opacity duration-700 ease-out'
                 } ${
-                  isCurrent ? 'opacity-100 z-10 pointer-events-auto' : 'opacity-0 z-0 pointer-events-none'
+                  isCurrent
+                    ? 'opacity-100 z-10 pointer-events-auto'
+                    : 'opacity-0 z-0 pointer-events-none'
                 }`}
               >
-                <div className="relative mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-10 sm:px-14">
-                  {/* Left: Real HTML Headline & Action Button */}
-                  <div className="relative z-10 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0 flex-1 pr-2">
-                    <h2 className="font-display text-xs sm:text-sm md:text-base font-extrabold leading-snug text-white line-clamp-2 sm:line-clamp-1">
-                      {isAm ? slide.textAm : slide.textEn}
-                    </h2>
-                    {slide.action !== 'none' && (slide.buttonEn || slide.buttonAm) && (
+                <div
+                  key={`${slide.id}-${epoch}`}
+                  className={`relative mx-auto grid h-full max-w-[1440px] grid-cols-[minmax(0,1fr)_auto] grid-rows-[1fr_auto] sm:flex sm:items-center sm:justify-between gap-x-2.5 gap-y-1.5 sm:gap-5 ${
+                    visibleSlides.length > 1
+                      ? 'px-9 sm:px-12 lg:px-14 pb-4 sm:pb-0'
+                      : 'px-4 sm:px-8 lg:px-12'
+                  } ${
+                    !reduceMotion && isCurrent && epoch > 0
+                      ? slideDirection === 'next'
+                        ? 'tp-banner-glide-next'
+                        : 'tp-banner-glide-prev'
+                      : ''
+                  }`}
+                >
+                  {/* LEFT: Animated Golden Icon, Dynamic Headline & Promotional Label */}
+                  <div className="col-start-1 row-start-1 self-end sm:self-auto relative z-10 flex items-center gap-3 min-w-0 sm:flex-[1.15]">
+                    <div
+                      aria-hidden="true"
+                      className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-[#07182B] tp-banner-icon-glow"
+                    >
+                      <Sparkles className="h-4.5 w-4.5 stroke-[2.25]" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h2
+                        className={`font-display text-xs sm:text-sm md:text-[15px] lg:text-base font-extrabold leading-snug text-white drop-shadow-xs line-clamp-2 ${
+                          !reduceMotion && isCurrent ? 'tp-banner-stagger-headline' : ''
+                        }`}
+                      >
+                        {isAm ? slide.textAm : slide.textEn}
+                      </h2>
+
+                      <div
+                        className={`mt-1 flex flex-wrap items-center gap-2 ${
+                          !reduceMotion && isCurrent ? 'tp-banner-stagger-sub' : ''
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold tracking-wide text-[#FCD34D]">
+                          <span
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]"
+                          />
+                          <span>{getBannerTag(slide.action, isAm)}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* CENTER: Prominent Masked Promotional Visual with Cinematic Ken Burns */}
+                  <div className="col-start-2 row-span-2 row-start-1 sm:order-2 relative h-full w-24 sm:w-44 md:w-64 lg:w-[320px] xl:w-[390px] shrink-0 overflow-hidden">
+                    <img
+                      src={slide.image}
+                      alt={isAm ? slide.textAm : slide.textEn}
+                      loading={isCurrent ? 'eager' : 'lazy'}
+                      decoding="async"
+                      onError={() =>
+                        setLoadedSlideIds((prev) => prev.filter((id) => id !== slide.id))
+                      }
+                      style={{
+                        maskImage:
+                          'linear-gradient(to right, transparent 0%, #000 18%, #000 82%, transparent 100%)',
+                        WebkitMaskImage:
+                          'linear-gradient(to right, transparent 0%, #000 18%, #000 82%, transparent 100%)',
+                        ['--tp-kb-duration' as string]: `${Math.max(
+                          4000,
+                          slide.durationSeconds * 1000 + 800,
+                        )}ms`,
+                      }}
+                      className={`h-full w-full object-cover object-center ${
+                        !reduceMotion && isCurrent ? 'tp-banner-kenburns' : ''
+                      }`}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07182B]/25 via-transparent to-[#07182B]/35"
+                    />
+                  </div>
+
+                  {/* RIGHT: Upgraded Golden-Gradient CTA Button */}
+                  {hasAction && (
+                    <div
+                      className={`col-start-1 row-start-2 self-start sm:self-auto sm:order-3 relative z-10 shrink-0 ${
+                        !reduceMotion && isCurrent ? 'tp-banner-stagger-cta' : ''
+                      }`}
+                    >
                       <button
                         type="button"
                         tabIndex={isCurrent ? 0 : -1}
                         onClick={handleSlideAction}
-                        className="tp-hover-btn inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-[#F59E0B] px-3.5 py-1.5 text-[11px] sm:text-xs font-extrabold text-[#0B2239] shadow-sm hover:bg-[#fbbf24]"
+                        className="group inline-flex w-fit items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#D97706] px-3 sm:px-4 py-1 sm:py-2 text-[11px] sm:text-xs font-extrabold text-[#0B2239] shadow-[0_4px_18px_rgba(245,158,11,0.35)] hover:shadow-[0_6px_24px_rgba(245,158,11,0.55)] hover:brightness-105 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FCD34D] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07182B]"
                       >
                         <span>
                           {isAm
                             ? slide.buttonAm || slide.buttonEn
                             : slide.buttonEn || slide.buttonAm}
                         </span>
-                        <ArrowRight className="h-3.5 w-3.5" />
+                        <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
                       </button>
-                    )}
-                  </div>
-
-                  {/* Right: Compact Blended Banner Visual (not overly wide/tall) */}
-                  <div className="relative h-full w-28 sm:w-48 md:w-64 shrink-0 overflow-hidden">
-                    <img
-                      src={slide.image}
-                      alt={isAm ? slide.textAm : slide.textEn}
-                      onError={() =>
-                        setLoadedSlideIds((prev) => prev.filter((id) => id !== slide.id))
-                      }
-                      style={{
-                        maskImage:
-                          'linear-gradient(to right, transparent 0%, #000 24%, #000 84%, transparent 100%)',
-                        WebkitMaskImage:
-                          'linear-gradient(to right, transparent 0%, #000 24%, #000 84%, transparent 100%)',
-                      }}
-                      className="h-full w-full object-cover object-center"
-                    />
-                  </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -674,49 +827,46 @@ export function LandingPage({
               <button
                 type="button"
                 aria-label={isAm ? 'ቀዳሚ ስላይድ' : 'Previous slide'}
-                onClick={() =>
-                  setActiveSlideIdx(
-                    (prev) => (prev - 1 + visibleSlides.length) % visibleSlides.length,
-                  )
-                }
-                className="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2239]/80 text-white transition hover:bg-[#F59E0B] hover:text-[#0B2239]"
+                onClick={() => activateSlide(safeSlideIdx - 1, 'prev')}
+                className="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 z-20 flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full border border-white/15 bg-[#0B2239]/75 text-white/90 backdrop-blur-sm transition hover:border-[#F59E0B]/70 hover:bg-[#F59E0B] hover:text-[#0B2239] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </button>
 
               <button
                 type="button"
                 aria-label={isAm ? 'ቀጣይ ስላይድ' : 'Next slide'}
-                onClick={() =>
-                  setActiveSlideIdx((prev) => (prev + 1) % visibleSlides.length)
-                }
-                className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2239]/80 text-white transition hover:bg-[#F59E0B] hover:text-[#0B2239]"
+                onClick={() => activateSlide(safeSlideIdx + 1, 'next')}
+                className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 z-20 flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full border border-white/15 bg-[#0B2239]/75 text-white/90 backdrop-blur-sm transition hover:border-[#F59E0B]/70 hover:bg-[#F59E0B] hover:text-[#0B2239] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </button>
 
-              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full bg-[#0B2239]/85 px-2.5 py-0.5 backdrop-blur-xs">
-                <div className="flex items-center gap-1">
+              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full border border-white/10 bg-[#051220]/85 px-2.5 py-0.5 backdrop-blur-sm">
+                <div className="flex items-center gap-1.5">
                   {visibleSlides.map((slide, idx) => (
                     <button
                       key={slide.id}
                       type="button"
                       aria-label={`Slide ${idx + 1}`}
                       aria-current={idx === safeSlideIdx ? 'true' : undefined}
-                      onClick={() => setActiveSlideIdx(idx)}
-                      className={`h-1.5 rounded-full transition-all ${
+                      onClick={() =>
+                        activateSlide(idx, idx < safeSlideIdx ? 'prev' : 'next')
+                      }
+                      className={`h-1.5 rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B] ${
                         idx === safeSlideIdx
-                          ? 'w-4 bg-[#F59E0B]'
-                          : 'w-1.5 bg-white/45 hover:bg-white/75'
+                          ? 'w-5 bg-gradient-to-r from-[#F59E0B] to-[#FBBF24]'
+                          : 'w-1.5 bg-white/40 hover:bg-white/75'
                       }`}
                     />
                   ))}
                 </div>
 
-                <span aria-hidden="true" className="h-2.5 w-px bg-white/25" />
+                <span aria-hidden="true" className="h-2.5 w-px bg-white/20" />
 
                 <button
                   type="button"
+                  aria-pressed={isBannerPaused}
                   onClick={() => setIsBannerPaused((p) => !p)}
                   aria-label={
                     isBannerPaused
@@ -727,7 +877,7 @@ export function LandingPage({
                         ? 'ስላይዱን አቁም'
                         : 'Pause slides'
                   }
-                  className="inline-flex items-center justify-center text-white/90 hover:text-[#F59E0B] transition"
+                  className="inline-flex items-center justify-center rounded-full p-0.5 text-white/85 hover:text-[#F59E0B] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F59E0B]"
                 >
                   {isBannerPaused ? (
                     <Play className="h-3 w-3" />
