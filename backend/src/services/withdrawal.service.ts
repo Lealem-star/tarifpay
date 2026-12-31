@@ -3,7 +3,12 @@ import bcrypt from 'bcryptjs';
 import { Request } from 'express';
 import { prisma } from '../lib/prisma';
 import { HttpError } from '../middleware/error';
-import { recordAuditLog } from './auditLog.service';
+import {
+  diffAuditValues,
+  maskAccountNumber,
+  recordAuditLog,
+  recordSensitiveAuditLog,
+} from './auditLog.service';
 import {
   formatScaledDecimal,
   getCommissionConfigRecord,
@@ -218,19 +223,30 @@ export async function requestDriverWithdrawal(params: {
           throw new HttpError(404, 'Driver not found.');
         }
 
+        await recordSensitiveAuditLog(tx, {
+          actorType: 'DRIVER',
+          actorId: driver.driverCode,
+          action: 'WITHDRAWAL_REQUESTED',
+          status: 'SUCCESS',
+          targetType: 'WITHDRAWAL',
+          targetId: transaction.id,
+          previousValues: {
+            driverBalance: driver.balance,
+          },
+          newValues: {
+            status: TransactionStatus.PENDING,
+            amount: amountDecimal,
+            payoutAccount: payoutRef,
+            driverBalance: updatedDriver.balance,
+          },
+          req: params.req,
+          details: `tx=${transaction.id} amount=${amountDecimal.toFixed(2)} status=PENDING payout=${maskAccountNumber(payoutRef)}`,
+        });
+
         return { updatedDriver, transaction };
       },
       { maxWait: 15000, timeout: 20000 },
     );
-
-    recordAuditLog({
-      actorType: 'DRIVER',
-      actorId: driver.driverCode,
-      action: 'WITHDRAWAL_REQUESTED',
-      status: 'SUCCESS',
-      req: params.req,
-      details: `tx=${result.transaction.id} amount=${amountDecimal.toFixed(2)} status=PENDING`,
-    });
 
     return {
       idempotentReplay: false,
@@ -310,6 +326,9 @@ export async function transitionWithdrawalStatus(params: {
         );
       }
 
+      let driverBalanceBefore: Prisma.Decimal | null = null;
+      let driverBalanceAfter: Prisma.Decimal | null = null;
+
       if (status === 'PROCESSING') {
         const claimed = await tx.transaction.updateMany({
           where: {
@@ -358,9 +377,15 @@ export async function transitionWithdrawalStatus(params: {
           );
         }
       } else if (status === 'FAILED') {
+        const driverBefore = await tx.driver.findUnique({
+          where: { id: existing.driverId },
+          select: { balance: true },
+        });
+        driverBalanceBefore = driverBefore?.balance ?? null;
+
         const now = new Date();
         const cleanReason =
-          reason?.trim().slice(0, 300) || 'Payout failed — verified reversal';
+          reason?.trim() || 'Payout failed — verified reversal';
         // Single-restore atomic guard: balanceRestoredAt MUST be NULL
         const restored = await tx.transaction.updateMany({
           where: {
@@ -371,7 +396,7 @@ export async function transitionWithdrawalStatus(params: {
           },
           data: {
             status: 'FAILED',
-            failureReason: cleanReason,
+            failureReason: cleanReason.slice(0, 300),
             processedAt: existing.processedAt ?? now,
             balanceRestoredAt: now,
           },
@@ -382,12 +407,14 @@ export async function transitionWithdrawalStatus(params: {
             'Withdrawal already finalized or balance already restored.',
           );
         }
-        await tx.driver.update({
+        const driverAfter = await tx.driver.update({
           where: { id: existing.driverId },
           data: {
             balance: { increment: existing.amount },
           },
+          select: { balance: true },
         });
+        driverBalanceAfter = driverAfter.balance;
       }
 
       const fresh = await tx.transaction.findUnique({
@@ -407,19 +434,45 @@ export async function transitionWithdrawalStatus(params: {
       if (!fresh) {
         throw new HttpError(404, 'Withdrawal not found after update.');
       }
+
+      const diff = diffAuditValues(
+        {
+          status: existing.status,
+          reference: existing.reference,
+          failureReason: existing.failureReason,
+          balanceRestoredAt: existing.balanceRestoredAt,
+          ...(driverBalanceBefore !== null
+            ? { driverBalance: driverBalanceBefore }
+            : {}),
+        },
+        {
+          status: fresh.status,
+          reference: fresh.reference,
+          failureReason: fresh.failureReason,
+          balanceRestoredAt: fresh.balanceRestoredAt,
+          ...(driverBalanceAfter !== null
+            ? { driverBalance: driverBalanceAfter }
+            : {}),
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: adminActor ?? 'STAFF',
+        action: 'WITHDRAWAL_STATUS_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'WITHDRAWAL',
+        targetId: fresh.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req,
+        details: `tx=${fresh.id} ${existing.status} -> ${fresh.status}${fresh.reference ? ` ref=${maskAccountNumber(fresh.reference)}` : ''}${fresh.failureReason ? ` reason=${fresh.failureReason}` : ''}`,
+      });
+
       return fresh;
     },
     { maxWait: 15000, timeout: 20000 },
   );
-
-  recordAuditLog({
-    actorType: 'ADMIN',
-    actorId: adminActor ?? 'STAFF',
-    action: 'WITHDRAWAL_STATUS_UPDATED',
-    status: 'SUCCESS',
-    req,
-    details: `tx=${updated.id} -> ${updated.status}${updated.reference ? ` ref=${updated.reference}` : ''}`,
-  });
 
   return updated;
 }
@@ -446,7 +499,7 @@ export async function markWithdrawalGatewayTimeout(params: {
         return existing;
       }
       const note =
-        params.timeoutNote?.trim().slice(0, 300) ||
+        params.timeoutNote?.trim() ||
         'Gateway timeout — balance held in PROCESSING pending verification';
       await tx.transaction.updateMany({
         where: {
@@ -457,22 +510,43 @@ export async function markWithdrawalGatewayTimeout(params: {
         data: {
           status: 'PROCESSING',
           processedAt: existing.processedAt ?? new Date(),
-          failureReason: note,
+          failureReason: note.slice(0, 300),
         },
       });
-      return tx.transaction.findUniqueOrThrow({ where: { id: existing.id } });
+      const fresh = await tx.transaction.findUniqueOrThrow({
+        where: { id: existing.id },
+      });
+
+      const diff = diffAuditValues(
+        {
+          status: existing.status,
+          processedAt: existing.processedAt,
+          failureReason: existing.failureReason,
+        },
+        {
+          status: fresh.status,
+          processedAt: fresh.processedAt,
+          failureReason: fresh.failureReason,
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'SYSTEM',
+        actorId: params.actorId ?? 'GATEWAY_TIMEOUT',
+        action: 'WITHDRAWAL_GATEWAY_TIMEOUT',
+        status: 'FAILURE',
+        targetType: 'WITHDRAWAL',
+        targetId: fresh.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req: params.req,
+        details: `tx=${fresh.id} held in PROCESSING; balance not restored${note ? ` (${note})` : ''}`,
+      });
+
+      return fresh;
     },
     { maxWait: 15000, timeout: 20000 },
   );
-
-  recordAuditLog({
-    actorType: 'SYSTEM',
-    actorId: params.actorId ?? 'GATEWAY_TIMEOUT',
-    action: 'WITHDRAWAL_GATEWAY_TIMEOUT',
-    status: 'FAILURE',
-    req: params.req,
-    details: `tx=${updated.id} held in PROCESSING; balance not restored`,
-  });
 
   return updated;
 }

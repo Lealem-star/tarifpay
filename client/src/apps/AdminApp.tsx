@@ -348,14 +348,13 @@ export function AdminApp({
                 }
                 if (
                   overviewStats.commissionConfigured === false &&
-                  (permissions.includes('FINANCIAL_SETTINGS_MANAGE') ||
-                    permissions.includes('FINANCIAL_SUMMARY_VIEW'))
+                  (staffRole === 'FINANCE' || staffRole === 'CEO')
                 ) {
                   notifications.push({
                     id: 'commission-unconfigured',
                     title: 'Commission rate not configured',
                     detail: 'Live AddisPay checkouts stay blocked until saved.',
-                    targetPage: ownedTabs.includes('settings') ? 'settings' : 'dashboard',
+                    targetPage: staffRole === 'FINANCE' ? 'settings' : 'dashboard',
                     tone: 'rose',
                   });
                 }

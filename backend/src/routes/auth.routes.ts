@@ -207,7 +207,7 @@ authRouter.post(
       });
     } else {
       const driverCode = await generateUniqueDriverCode();
-      await prisma.driver.create({
+      const created = await prisma.driver.create({
         data: {
           driverCode,
           fullName: input.fullName,
@@ -219,6 +219,26 @@ authRouter.post(
           agentCode: input.agentCode,
           isVerified: false,
         },
+      });
+
+      recordAuditLog({
+        actorType: 'DRIVER',
+        actorId: created.id,
+        action: 'DRIVER_REGISTERED',
+        status: 'SUCCESS',
+        targetType: 'DRIVER',
+        targetId: created.id,
+        previousValues: null,
+        newValues: {
+          fullName: created.fullName,
+          driverCode: created.driverCode,
+          carModel: created.carModel,
+          seatCount: created.seatCount,
+          plateNumber: created.plateNumber,
+          agentCode: created.agentCode,
+        },
+        details: `Driver ${created.driverCode} (${created.carModel}) registered`,
+        req,
       });
     }
 
@@ -275,6 +295,21 @@ authRouter.post(
       where: { id: driver.id },
       data: { isVerified: true },
     });
+
+    if (!driver.isVerified) {
+      recordAuditLog({
+        actorType: 'DRIVER',
+        actorId: driver.id,
+        action: 'DRIVER_PHONE_VERIFIED',
+        status: 'SUCCESS',
+        targetType: 'DRIVER',
+        targetId: driver.id,
+        previousValues: { isVerified: false },
+        newValues: { isVerified: true },
+        details: `Driver ${driver.driverCode} verified phone OTP`,
+        req,
+      });
+    }
 
     const token = signDriverToken(driver.id);
     const bootstrap = await buildDriverBootstrap(driver.id);

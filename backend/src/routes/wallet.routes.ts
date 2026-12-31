@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { getCommissionConfigRecord } from '../services/commission.service';
+import { getWithdrawalsHistory } from '../services/history.service';
 import { requestDriverWithdrawal } from '../services/withdrawal.service';
 import { serializeTransaction } from '../utils/driverSerializer';
 
@@ -57,6 +58,23 @@ walletRouter.get(
       },
       transactions: transactions.map(serializeTransaction),
     });
+  }),
+);
+
+walletRouter.get(
+  '/history',
+  asyncHandler(async (req, res) => {
+    const result = await getWithdrawalsHistory({
+      driverId: req.driverId!,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+    res.json(result);
   }),
 );
 

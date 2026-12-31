@@ -24,7 +24,22 @@ import {
 } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
-import { recordAuditLog } from '../services/auditLog.service';
+import {
+  diffAuditValues,
+  maskPhone,
+  recordAuditLog,
+  recordSensitiveAuditLog,
+} from '../services/auditLog.service';
+import {
+  getCampaignsHistory,
+  getDriversHistory,
+  getMoneySettingsHistory,
+  getRefundsHistory,
+  getRoutesHistory,
+  getStaffHistory,
+  getSystemSettingsHistory,
+  getWithdrawalsHistory,
+} from '../services/history.service';
 import { isAddisPayLiveConfigured } from '../services/addispay.service';
 import {
   getCommissionConfigRecord,
@@ -78,6 +93,21 @@ function buildPhoneCandidates(raw: string): string[] {
   }
   return Array.from(candidates).filter(Boolean);
 }
+
+const NON_MONEY_AUDIT_WHERE: Prisma.AuditLogWhereInput = {
+  NOT: {
+    OR: [
+      { action: 'COMMISSION_CONFIG_UPDATED' },
+      { action: { startsWith: 'WITHDRAWAL_' } },
+      { action: { startsWith: 'REFUND_' } },
+      {
+        targetType: {
+          in: ['COMMISSION_CONFIG', 'WITHDRAWAL', 'REFUND_REQUEST'],
+        },
+      },
+    ],
+  },
+};
 
 export const adminRouter = Router();
 
@@ -403,16 +433,48 @@ adminRouter.patch(
       }
     }
 
-    const updated = await prisma.adminAccount.update({
-      where: { id: current.id },
-      data: {
-        fullName: input.fullName,
-        phone: input.phone,
-        ...(input.email !== undefined ? { email: input.email } : {}),
-        ...(input.profilePicture !== undefined
-          ? { profilePicture: input.profilePicture }
-          : {}),
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      const nextAccount = await tx.adminAccount.update({
+        where: { id: current.id },
+        data: {
+          fullName: input.fullName,
+          phone: input.phone,
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.profilePicture !== undefined
+            ? { profilePicture: input.profilePicture }
+            : {}),
+        },
+      });
+
+      const diff = diffAuditValues(
+        {
+          fullName: current.fullName,
+          phone: current.phone,
+          email: current.email,
+          hasProfilePicture: Boolean(current.profilePicture),
+        },
+        {
+          fullName: nextAccount.fullName,
+          phone: nextAccount.phone,
+          email: nextAccount.email,
+          hasProfilePicture: Boolean(nextAccount.profilePicture),
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: nextAccount.phone,
+        action: 'SUPER_ADMIN_PROFILE_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'STAFF',
+        targetId: nextAccount.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        details: `Updated profile for ${nextAccount.fullName} (${maskPhone(nextAccount.phone)})`,
+        req,
+      });
+
+      return nextAccount;
     });
 
     const token = signAdminToken(
@@ -421,14 +483,6 @@ adminRouter.patch(
       updated.id,
       updated.phone,
     );
-    recordAuditLog({
-      actorType: 'ADMIN',
-      actorId: updated.phone,
-      action: 'SUPER_ADMIN_PROFILE_UPDATED',
-      status: 'SUCCESS',
-      details: `Updated profile for ${updated.fullName}`,
-      req,
-    });
 
     res.json({
       token,
@@ -463,24 +517,265 @@ adminRouter.patch(
     }
 
     const nextHash = await bcrypt.hash(input.newPassword, 12);
-    await prisma.adminAccount.update({
-      where: { id: current.id },
-      data: { passwordHash: nextHash },
-    });
+    await prisma.$transaction(async (tx) => {
+      await tx.adminAccount.update({
+        where: { id: current.id },
+        data: { passwordHash: nextHash },
+      });
 
-    recordAuditLog({
-      actorType: 'ADMIN',
-      actorId: current.phone,
-      action: 'SUPER_ADMIN_PASSWORD_UPDATED',
-      status: 'SUCCESS',
-      details: 'Super Admin password changed',
-      req,
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: current.phone,
+        action: 'SUPER_ADMIN_PASSWORD_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'STAFF',
+        targetId: current.id,
+        previousValues: null,
+        newValues: { passwordChanged: true },
+        details: `Password updated for staff ${current.fullName}`,
+        req,
+      });
     });
 
     res.json({
       ok: true,
       message: 'Super Admin password updated successfully.',
     });
+  }),
+);
+
+adminRouter.get(
+  '/history/staff',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.SUPER_ADMIN &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only System Admin and CEO can access staff & role history.',
+      );
+    }
+
+    const result = await getStaffHistory({
+      role: req.query.role ? String(req.query.role) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/money-settings',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.FINANCE &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only Finance Officer and CEO can access money settings history.',
+      );
+    }
+
+    const result = await getMoneySettingsHistory({
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/system-settings',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.SUPER_ADMIN &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only System Admin and CEO can access system settings history.',
+      );
+    }
+
+    const result = await getSystemSettingsHistory({
+      category: req.query.category ? String(req.query.category) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/drivers',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.OPERATIONS &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only Operational Officer and CEO can access driver history.',
+      );
+    }
+
+    const result = await getDriversHistory({
+      driverId: req.query.driverId ? String(req.query.driverId) : undefined,
+      eventType: req.query.eventType ? String(req.query.eventType) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/routes',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.OPERATIONS &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only Operational Officer and CEO can access routes & fares history.',
+      );
+    }
+
+    const result = await getRoutesHistory({
+      driverId: req.query.driverId ? String(req.query.driverId) : undefined,
+      routeId: req.query.routeId ? String(req.query.routeId) : undefined,
+      eventType: req.query.eventType ? String(req.query.eventType) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/campaigns',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.OPERATIONS &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only Operational Officer and CEO can access campaigns history.',
+      );
+    }
+
+    const result = await getCampaignsHistory({
+      campaignId: req.query.campaignId ? String(req.query.campaignId) : undefined,
+      eventType: req.query.eventType ? String(req.query.eventType) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/withdrawals',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.FINANCE &&
+      req.adminRole !== AdminRole.CEO
+    ) {
+      throw new HttpError(
+        403,
+        'Only Finance Officer and CEO can access withdrawals history.',
+      );
+    }
+
+    const result = await getWithdrawalsHistory({
+      driverId: req.query.driverId ? String(req.query.driverId) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
+  }),
+);
+
+adminRouter.get(
+  '/history/refunds',
+  asyncHandler(async (req, res) => {
+    if (
+      req.adminRole !== AdminRole.FINANCE &&
+      req.adminRole !== AdminRole.CEO &&
+      req.adminRole !== AdminRole.OPERATIONS
+    ) {
+      throw new HttpError(
+        403,
+        'Only Finance Officer, Operational Officer, and CEO can access refund history.',
+      );
+    }
+
+    // Operational Officers can only inspect refund requests they submitted themselves.
+    const forcedRequestedById =
+      req.adminRole === AdminRole.OPERATIONS ? req.adminId : undefined;
+
+    const result = await getRefundsHistory({
+      requestedById: forcedRequestedById,
+      refundId: req.query.refundId ? String(req.query.refundId) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+
+    res.json(result);
   }),
 );
 
@@ -518,26 +813,41 @@ adminRouter.post(
     }
 
     const passwordHash = await bcrypt.hash(input.password, 12);
-    const created = await prisma.adminAccount.create({
-      data: {
-        userType: UserType.STAFF,
-        fullName: input.fullName,
-        phone: input.phone,
-        email: input.email ?? null,
-        passwordHash,
-        profilePicture: input.profilePicture ?? null,
-        role: input.role,
-        isActive: true,
-      },
-    });
+    const created = await prisma.$transaction(async (tx) => {
+      const createdAccount = await tx.adminAccount.create({
+        data: {
+          userType: UserType.STAFF,
+          fullName: input.fullName,
+          phone: input.phone,
+          email: input.email ?? null,
+          passwordHash,
+          profilePicture: input.profilePicture ?? null,
+          role: input.role,
+          isActive: true,
+        },
+      });
 
-    recordAuditLog({
-      actorType: 'ADMIN',
-      actorId: req.adminPhone ?? req.adminEmail,
-      action: 'STAFF_ACCOUNT_CREATED',
-      status: 'SUCCESS',
-      details: `Created ${created.role} account for ${created.fullName} (${created.phone})`,
-      req,
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: req.adminPhone ?? req.adminEmail,
+        action: 'STAFF_ACCOUNT_CREATED',
+        status: 'SUCCESS',
+        targetType: 'STAFF',
+        targetId: createdAccount.id,
+        previousValues: null,
+        newValues: {
+          fullName: createdAccount.fullName,
+          phone: createdAccount.phone,
+          email: createdAccount.email,
+          role: createdAccount.role,
+          permissions: getPermissionsForRole(createdAccount.role),
+          isActive: createdAccount.isActive,
+        },
+        details: `Created ${createdAccount.role} account for ${createdAccount.fullName} (${maskPhone(createdAccount.phone)})`,
+        req,
+      });
+
+      return createdAccount;
     });
 
     res.status(201).json({ staff: serializeAdminAccount(created) });
@@ -603,25 +913,55 @@ adminRouter.patch(
       ? await bcrypt.hash(input.newPassword, 12)
       : undefined;
 
-    const updated = await prisma.adminAccount.update({
-      where: { id: target.id },
-      data: {
-        ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
-        ...(input.phone !== undefined ? { phone: input.phone } : {}),
-        ...(input.email !== undefined ? { email: input.email } : {}),
-        ...(input.role !== undefined ? { role: input.role } : {}),
-        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
-        ...(passwordHash ? { passwordHash } : {}),
-      },
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      const nextStaff = await tx.adminAccount.update({
+        where: { id: target.id },
+        data: {
+          ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.role !== undefined ? { role: input.role } : {}),
+          ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          ...(passwordHash ? { passwordHash } : {}),
+        },
+      });
 
-    recordAuditLog({
-      actorType: 'ADMIN',
-      actorId: req.adminPhone ?? req.adminEmail,
-      action: 'STAFF_ACCOUNT_UPDATED',
-      status: 'SUCCESS',
-      details: `Updated staff ${updated.fullName} (${updated.role}, active=${updated.isActive})`,
-      req,
+      const prevSnapshot: Record<string, unknown> = {
+        fullName: target.fullName,
+        phone: target.phone,
+        email: target.email,
+        role: target.role,
+        permissions: getPermissionsForRole(target.role),
+        isActive: target.isActive,
+      };
+      const nextSnapshot: Record<string, unknown> = {
+        fullName: nextStaff.fullName,
+        phone: nextStaff.phone,
+        email: nextStaff.email,
+        role: nextStaff.role,
+        permissions: getPermissionsForRole(nextStaff.role),
+        isActive: nextStaff.isActive,
+      };
+      if (passwordHash) {
+        prevSnapshot.passwordChanged = false;
+        nextSnapshot.passwordChanged = true;
+      }
+      const diff = diffAuditValues(prevSnapshot, nextSnapshot);
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: req.adminPhone ?? req.adminEmail,
+        action: 'STAFF_ACCOUNT_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'STAFF',
+        targetId: nextStaff.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        details: `Updated staff ${nextStaff.fullName} (${nextStaff.role}, active=${nextStaff.isActive})`,
+        req,
+      });
+
+      return nextStaff;
     });
 
     res.json({ staff: serializeAdminAccount(updated) });
@@ -929,8 +1269,13 @@ adminRouter.get(
       'FINANCIAL_SUMMARY_VIEW',
     );
     const canViewAudit = hasPermission(req.adminRole, 'AUDIT_LOGS_VIEW');
+    const canVerifyDrivers = hasPermission(req.adminRole, 'DRIVERS_VERIFY');
+    const canManageSystem = hasPermission(req.adminRole, 'SETTINGS_MANAGE');
+    const canSeeSystemSnapshot = canManageSystem || req.adminRole === 'CEO';
+    const canSeeStaffBreakdown = canViewAudit || req.adminRole === 'CEO';
     const addisOffsetMs = 3 * 60 * 60 * 1000;
     const now = new Date();
+    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
     const [
@@ -952,6 +1297,7 @@ adminRouter.get(
       draftCampaignCount,
       closedCampaignCount,
       totalValidCampaignEntries,
+      activeBannersCount,
       activeStaffCount,
       totalStaffCount,
       fareAgg,
@@ -964,6 +1310,13 @@ adminRouter.get(
       campaignsList,
       recentRefunds,
       recentAuditLogs,
+      pendingVerificationDrivers,
+      pendingWithdrawalRows,
+      staffRoleGroups,
+      auditEvents24h,
+      auditFailures24h,
+      systemSettingRow,
+      systemStatusSnapshot,
     ] = await Promise.all([
       prisma.driver.count(),
       prisma.driver.count({ where: { isVerified: true } }),
@@ -1002,6 +1355,7 @@ adminRouter.get(
         where: { status: { in: ['CLOSED', 'DRAW_COMPLETED', 'COMPLETED'] } },
       }),
       prisma.campaignEntry.count({ where: { status: 'VALID' } }),
+      prisma.campaignBanner.count({ where: { isActive: true } }),
       prisma.adminAccount.count({ where: { isActive: true } }),
       prisma.adminAccount.count(),
       canViewFinance
@@ -1087,10 +1441,74 @@ adminRouter.get(
       }),
       canViewAudit
         ? prisma.auditLog.findMany({
+          where:
+            req.adminRole === AdminRole.SUPER_ADMIN
+              ? NON_MONEY_AUDIT_WHERE
+              : undefined,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 6,
         })
         : Promise.resolve([]),
+      canVerifyDrivers
+        ? prisma.driver.findMany({
+          where: { isVerified: false, isSuspended: false },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: {
+            id: true,
+            fullName: true,
+            driverCode: true,
+            carModel: true,
+            plateNumber: true,
+            createdAt: true,
+          },
+        })
+        : Promise.resolve([]),
+      canViewFinance
+        ? prisma.transaction.findMany({
+          where: {
+            type: 'WITHDRAWAL',
+            status: { in: ['PENDING', 'PROCESSING'] },
+          },
+          orderBy: { createdAt: 'asc' },
+          take: 5,
+          include: {
+            driver: {
+              select: {
+                fullName: true,
+                driverCode: true,
+                plateNumber: true,
+              },
+            },
+          },
+        })
+        : Promise.resolve([]),
+      canSeeStaffBreakdown
+        ? prisma.adminAccount.groupBy({
+          by: ['role'],
+          where: { isActive: true },
+          _count: { id: true },
+        })
+        : Promise.resolve([]),
+      canViewAudit
+        ? prisma.auditLog.count({
+          where: { createdAt: { gte: oneDayAgo } },
+        })
+        : Promise.resolve(0),
+      canViewAudit
+        ? prisma.auditLog.count({
+          where: {
+            status: { not: 'SUCCESS' },
+            createdAt: { gte: oneDayAgo },
+          },
+        })
+        : Promise.resolve(0),
+      canSeeSystemSnapshot
+        ? prisma.systemSetting.findUnique({ where: { id: 'default' } })
+        : Promise.resolve(null),
+      canSeeSystemSnapshot
+        ? buildSystemStatusSnapshot()
+        : Promise.resolve(null),
     ]);
 
     const dayBuckets = new Map<string, { date: string; amount: number; count: number }>();
@@ -1132,6 +1550,9 @@ adminRouter.get(
       ? Number(fareAgg?._sum.tarifpayShareAmount ?? 0)
       : undefined;
     const pendingRefundRequests = pendingRefundCount + approvedRefundCount;
+    const serializedSystemSettings = canSeeSystemSnapshot
+      ? serializeSystemSettings(systemSettingRow)
+      : null;
 
     res.json({
       stats: {
@@ -1147,7 +1568,9 @@ adminRouter.get(
         pendingWithdrawals,
         pendingRefundRequests,
         pendingCampaignApprovals,
+        activeBannersCount,
         activeStaffCount,
+        ...(canViewAudit ? { auditEvents24h, auditFailures24h } : {}),
         ...(canViewFinance
           ? {
             grossVolume,
@@ -1174,13 +1597,55 @@ adminRouter.get(
           totalTrips,
           totalRoutes,
           totalPassengers,
+          ...(canVerifyDrivers
+            ? {
+              pendingVerificationQueue: pendingVerificationDrivers.map((d) => ({
+                id: d.id,
+                fullName: d.fullName,
+                driverCode: d.driverCode,
+                carModel: d.carModel,
+                plateNumber: d.plateNumber,
+                createdAt: d.createdAt.toISOString(),
+              })),
+            }
+            : {}),
         },
+        ...(canViewFinance
+          ? {
+            finance: {
+              commissionConfigured: Boolean(commissionConfig?.isConfigured),
+              commissionPercent: commissionConfig
+                ? Number(commissionConfig.commissionPercent)
+                : 0,
+              withdrawalsEnabled: Boolean(commissionConfig?.withdrawalsEnabled),
+              minWithdrawalBirr: commissionConfig
+                ? Number(commissionConfig.minWithdrawalBirr)
+                : 0,
+              maxWithdrawalBirr: commissionConfig
+                ? Number(commissionConfig.maxWithdrawalBirr)
+                : 0,
+              dailyWithdrawalLimitBirr: commissionConfig
+                ? Number(commissionConfig.dailyWithdrawalLimitBirr)
+                : 0,
+              pendingWithdrawalItems: pendingWithdrawalRows.map((w) => ({
+                id: w.id,
+                amount: Number(w.amount),
+                status: w.status,
+                driverName: w.driver?.fullName ?? 'Driver',
+                driverCode: w.driver?.driverCode ?? '',
+                plateNumber: w.driver?.plateNumber ?? '',
+                createdAt: w.createdAt.toISOString(),
+              })),
+            },
+          }
+          : {}),
         campaigns: {
           activeCount: activeCampaignCount,
           draftCount: draftCampaignCount,
           pendingApprovalCount: pendingCampaignApprovals,
           closedCount: closedCampaignCount,
           totalValidEntries: totalValidCampaignEntries,
+          activeBannersCount,
           items: campaignsList.map((c) => ({
             id: c.id,
             name: c.name,
@@ -1226,6 +1691,12 @@ adminRouter.get(
             governance: {
               activeStaffCount,
               totalStaffCount,
+              auditEvents24h,
+              auditFailures24h,
+              staffByRole: staffRoleGroups.map((g) => ({
+                role: g.role,
+                count: g._count.id,
+              })),
               recentAuditLogs: recentAuditLogs.map((log) => ({
                 id: log.id,
                 actorType: log.actorType,
@@ -1235,6 +1706,21 @@ adminRouter.get(
                 details: log.details,
                 createdAt: log.createdAt.toISOString(),
               })),
+            },
+          }
+          : {}),
+        ...(serializedSystemSettings && systemStatusSnapshot
+          ? {
+            system: {
+              maintenanceMode: serializedSystemSettings.maintenanceMode,
+              requireMfaForStaff: serializedSystemSettings.requireMfaForStaff,
+              addispayMode: systemStatusSnapshot.integrations.addispayMode,
+              addispayConfigured:
+                systemStatusSnapshot.integrations.addispayConfigured,
+              smsConfigured: systemStatusSnapshot.notifications.smsConfigured,
+              dbHealthy: systemStatusSnapshot.health.dbHealthy,
+              failedWebhooksLast24h:
+                systemStatusSnapshot.health.failedWebhooksLast24h,
             },
           }
           : {}),
@@ -1636,11 +2122,41 @@ adminRouter.patch(
       data: input,
     });
 
+    const diff = diffAuditValues(
+      {
+        fullName: existing.fullName,
+        carModel: existing.carModel,
+        seatCount: existing.seatCount,
+        plateNumber: existing.plateNumber,
+        isVerified: existing.isVerified,
+        agentCode: existing.agentCode,
+      },
+      {
+        fullName: updated.fullName,
+        carModel: updated.carModel,
+        seatCount: updated.seatCount,
+        plateNumber: updated.plateNumber,
+        isVerified: updated.isVerified,
+        agentCode: updated.agentCode,
+      },
+    );
+
+    const verificationAction =
+      !existing.isVerified && updated.isVerified
+        ? 'DRIVER_VERIFIED'
+        : existing.isVerified && !updated.isVerified
+          ? 'DRIVER_UNVERIFIED'
+          : 'DRIVER_UPDATED';
+
     recordAuditLog({
       actorType: 'ADMIN',
       actorId: req.adminPhone ?? req.adminEmail,
-      action: 'DRIVER_UPDATED',
+      action: verificationAction,
       status: 'SUCCESS',
+      targetType: 'DRIVER',
+      targetId: updated.id,
+      previousValues: diff.previousValues,
+      newValues: diff.newValues,
       details: `Updated driver ${updated.driverCode} (verified=${updated.isVerified})`,
       req,
     });
@@ -1678,11 +2194,28 @@ adminRouter.patch(
       },
     });
 
+    const diff = diffAuditValues(
+      {
+        isSuspended: existing.isSuspended,
+        isVerified: existing.isVerified,
+        suspendedReason: existing.suspendedReason,
+      },
+      {
+        isSuspended: updated.isSuspended,
+        isVerified: updated.isVerified,
+        suspendedReason: updated.suspendedReason,
+      },
+    );
+
     recordAuditLog({
       actorType: 'ADMIN',
       actorId: req.adminPhone ?? req.adminEmail,
       action: input.isSuspended ? 'DRIVER_DEACTIVATED' : 'DRIVER_REACTIVATED',
       status: 'SUCCESS',
+      targetType: 'DRIVER',
+      targetId: updated.id,
+      previousValues: diff.previousValues,
+      newValues: diff.newValues,
       details: `Driver ${updated.driverCode}${input.reason ? `: ${input.reason}` : ''}`,
       req,
     });
@@ -2071,7 +2604,7 @@ adminRouter.post(
 adminRouter.get(
   '/security-checklist',
   requirePermission('SETTINGS_MANAGE'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const activeSuperAdminCount = await prisma.adminAccount.count({
       where: { role: AdminRole.SUPER_ADMIN, isActive: true },
     });
@@ -2136,6 +2669,10 @@ adminRouter.get(
     ];
 
     const recentAuditLogs = await prisma.auditLog.findMany({
+      where:
+        req.adminRole === AdminRole.SUPER_ADMIN
+          ? NON_MONEY_AUDIT_WHERE
+          : undefined,
       orderBy: { createdAt: 'desc' },
       take: 25,
     });
@@ -2290,40 +2827,72 @@ adminRouter.patch(
       }
     }
 
-    const saved = await prisma.systemSetting.upsert({
-      where: { id: 'default' },
-      create: {
-        id: 'default',
-        appName: input.appName,
-        supportEmail: input.supportEmail,
-        defaultLanguage: input.defaultLanguage,
-        maintenanceMode: input.maintenanceMode,
-        requireMfaForStaff: input.requireMfaForStaff,
-        minPasswordLength: input.minPasswordLength,
-        maxFailedLoginAttempts: input.maxFailedLoginAttempts,
-        sessionTimeoutMinutes: input.sessionTimeoutMinutes,
-        updatedById: req.adminId ?? null,
-      },
-      update: {
-        appName: input.appName,
-        supportEmail: input.supportEmail,
-        defaultLanguage: input.defaultLanguage,
-        maintenanceMode: input.maintenanceMode,
-        requireMfaForStaff: input.requireMfaForStaff,
-        minPasswordLength: input.minPasswordLength,
-        maxFailedLoginAttempts: input.maxFailedLoginAttempts,
-        sessionTimeoutMinutes: input.sessionTimeoutMinutes,
-        updatedById: req.adminId ?? null,
-      },
-    });
+    const saved = await prisma.$transaction(async (tx) => {
+      const nextSetting = await tx.systemSetting.upsert({
+        where: { id: 'default' },
+        create: {
+          id: 'default',
+          appName: input.appName,
+          supportEmail: input.supportEmail,
+          defaultLanguage: input.defaultLanguage,
+          maintenanceMode: input.maintenanceMode,
+          requireMfaForStaff: input.requireMfaForStaff,
+          minPasswordLength: input.minPasswordLength,
+          maxFailedLoginAttempts: input.maxFailedLoginAttempts,
+          sessionTimeoutMinutes: input.sessionTimeoutMinutes,
+          updatedById: req.adminId ?? null,
+        },
+        update: {
+          appName: input.appName,
+          supportEmail: input.supportEmail,
+          defaultLanguage: input.defaultLanguage,
+          maintenanceMode: input.maintenanceMode,
+          requireMfaForStaff: input.requireMfaForStaff,
+          minPasswordLength: input.minPasswordLength,
+          maxFailedLoginAttempts: input.maxFailedLoginAttempts,
+          sessionTimeoutMinutes: input.sessionTimeoutMinutes,
+          updatedById: req.adminId ?? null,
+        },
+      });
 
-    await recordAuditLog({
-      actorType: 'ADMIN',
-      actorId: req.adminPhone ?? req.adminEmail,
-      action: 'SYSTEM_SETTINGS_UPDATED',
-      status: 'SUCCESS',
-      req,
-      details: `app=${saved.appName} lang=${saved.defaultLanguage} maintenance=${saved.maintenanceMode} mfa=${saved.requireMfaForStaff} minPw=${saved.minPasswordLength} maxFail=${saved.maxFailedLoginAttempts} sessionMin=${saved.sessionTimeoutMinutes}`,
+      const nextSerialized = serializeSystemSettings(nextSetting);
+      const diff = diffAuditValues(
+        {
+          appName: current.appName,
+          supportEmail: current.supportEmail,
+          defaultLanguage: current.defaultLanguage,
+          maintenanceMode: current.maintenanceMode,
+          requireMfaForStaff: current.requireMfaForStaff,
+          minPasswordLength: current.minPasswordLength,
+          maxFailedLoginAttempts: current.maxFailedLoginAttempts,
+          sessionTimeoutMinutes: current.sessionTimeoutMinutes,
+        },
+        {
+          appName: nextSerialized.appName,
+          supportEmail: nextSerialized.supportEmail,
+          defaultLanguage: nextSerialized.defaultLanguage,
+          maintenanceMode: nextSerialized.maintenanceMode,
+          requireMfaForStaff: nextSerialized.requireMfaForStaff,
+          minPasswordLength: nextSerialized.minPasswordLength,
+          maxFailedLoginAttempts: nextSerialized.maxFailedLoginAttempts,
+          sessionTimeoutMinutes: nextSerialized.sessionTimeoutMinutes,
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: req.adminPhone ?? req.adminEmail,
+        action: 'SYSTEM_SETTINGS_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'SYSTEM_SETTING',
+        targetId: nextSetting.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req,
+        details: `app=${nextSetting.appName} lang=${nextSetting.defaultLanguage} maintenance=${nextSetting.maintenanceMode} mfa=${nextSetting.requireMfaForStaff} minPw=${nextSetting.minPasswordLength} maxFail=${nextSetting.maxFailedLoginAttempts} sessionMin=${nextSetting.sessionTimeoutMinutes}`,
+      });
+
+      return nextSetting;
     });
 
     const status = await buildSystemStatusSnapshot();
@@ -2400,13 +2969,20 @@ adminRouter.get(
       new Date(d.getTime() + addisOffsetMs).toISOString().slice(0, 10);
     const isIsoDate = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val);
 
+    const nonMoneyWhere: Prisma.AuditLogWhereInput | undefined =
+      req.adminRole === AdminRole.SUPER_ADMIN ? NON_MONEY_AUDIT_WHERE : undefined;
+
     const latestLog = await prisma.auditLog.findFirst({
+      where: nonMoneyWhere,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: { createdAt: true },
     });
     const latestDate = latestLog ? toAddisDateKey(latestLog.createdAt) : null;
 
     const where: Prisma.AuditLogWhereInput = {};
+    if (nonMoneyWhere) {
+      where.AND = [nonMoneyWhere];
+    }
     let effectiveDate: string | null = null;
 
     if (dateParam.toLowerCase() === 'latest') {
@@ -2473,6 +3049,10 @@ adminRouter.get(
         actorId: item.actorId,
         action: item.action,
         status: item.status,
+        targetType: item.targetType,
+        targetId: item.targetId,
+        previousValues: item.previousValues,
+        newValues: item.newValues,
         ip: item.ip,
         details: item.details,
         createdAt: item.createdAt.toISOString(),
@@ -2532,49 +3112,84 @@ adminRouter.patch(
   asyncHandler(async (req, res) => {
     const parsed = commissionConfigUpdateSchema.parse(req.body);
     const validated = validateCommissionInput(parsed);
-    const existing = await getCommissionConfigRecord();
 
-    const prevSummary = existing
-      ? `rate=${Number(existing.commissionPercent).toFixed(2)}% min=${Number(existing.minWithdrawalBirr).toFixed(2)} max=${Number(existing.maxWithdrawalBirr).toFixed(2)} daily=${Number(existing.dailyWithdrawalLimitBirr).toFixed(2)} withdrawals=${existing.withdrawalsEnabled}`
-      : 'unconfigured';
+    const saved = await prisma.$transaction(async (tx) => {
+      const existing = await getCommissionConfigRecord(tx);
 
-    const saved = existing
-      ? await prisma.commissionConfig.update({
-        where: { id: existing.id },
-        data: {
-          isConfigured: true,
-          ...validated,
-          updatedById: req.adminId ?? null,
-        },
-        include: {
-          updatedBy: {
-            select: { id: true, fullName: true, phone: true },
+      const prevSummary = existing
+        ? `rate=${Number(existing.commissionPercent).toFixed(2)}% min=${Number(existing.minWithdrawalBirr).toFixed(2)} max=${Number(existing.maxWithdrawalBirr).toFixed(2)} daily=${Number(existing.dailyWithdrawalLimitBirr).toFixed(2)} withdrawals=${existing.withdrawalsEnabled}`
+        : 'unconfigured';
+
+      const prevSnapshot: Record<string, unknown> | null = existing
+        ? {
+          isConfigured: existing.isConfigured,
+          commissionPercent: Number(existing.commissionPercent).toFixed(2),
+          addispaySharePercent: Number(existing.addispaySharePercent).toFixed(2),
+          tarifpaySharePercent: Number(existing.tarifpaySharePercent).toFixed(2),
+          withdrawalsEnabled: existing.withdrawalsEnabled,
+          minWithdrawalBirr: Number(existing.minWithdrawalBirr).toFixed(2),
+          maxWithdrawalBirr: Number(existing.maxWithdrawalBirr).toFixed(2),
+          dailyWithdrawalLimitBirr: Number(existing.dailyWithdrawalLimitBirr).toFixed(2),
+        }
+        : null;
+
+      const nextSaved = existing
+        ? await tx.commissionConfig.update({
+          where: { id: existing.id },
+          data: {
+            isConfigured: true,
+            ...validated,
+            updatedById: req.adminId ?? null,
           },
-        },
-      })
-      : await prisma.commissionConfig.create({
-        data: {
-          isConfigured: true,
-          ...validated,
-          updatedById: req.adminId ?? null,
-        },
-        include: {
-          updatedBy: {
-            select: { id: true, fullName: true, phone: true },
+          include: {
+            updatedBy: {
+              select: { id: true, fullName: true, phone: true },
+            },
           },
-        },
+        })
+        : await tx.commissionConfig.create({
+          data: {
+            isConfigured: true,
+            ...validated,
+            updatedById: req.adminId ?? null,
+          },
+          include: {
+            updatedBy: {
+              select: { id: true, fullName: true, phone: true },
+            },
+          },
+        });
+
+      const nextSnapshot: Record<string, unknown> = {
+        isConfigured: true,
+        commissionPercent: validated.commissionPercent.toFixed(2),
+        addispaySharePercent: validated.addispaySharePercent.toFixed(2),
+        tarifpaySharePercent: validated.tarifpaySharePercent.toFixed(2),
+        withdrawalsEnabled: validated.withdrawalsEnabled,
+        minWithdrawalBirr: validated.minWithdrawalBirr.toFixed(2),
+        maxWithdrawalBirr: validated.maxWithdrawalBirr.toFixed(2),
+        dailyWithdrawalLimitBirr: validated.dailyWithdrawalLimitBirr.toFixed(2),
+        ...(parsed.reason ? { reason: parsed.reason } : {}),
+      };
+
+      const diff = diffAuditValues(prevSnapshot, nextSnapshot);
+      const nextSummary = `rate=${validated.commissionPercent.toFixed(2)}% min=${validated.minWithdrawalBirr.toFixed(2)} max=${validated.maxWithdrawalBirr.toFixed(2)} daily=${validated.dailyWithdrawalLimitBirr.toFixed(2)} withdrawals=${validated.withdrawalsEnabled}`;
+      const reasonText = parsed.reason ? ` | reason=${parsed.reason}` : '';
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: req.adminPhone ?? req.adminEmail,
+        action: 'COMMISSION_CONFIG_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'COMMISSION_CONFIG',
+        targetId: nextSaved.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req,
+        details: `${prevSummary} -> ${nextSummary}${reasonText}`,
       });
 
-    const nextSummary = `rate=${validated.commissionPercent.toFixed(2)}% min=${validated.minWithdrawalBirr.toFixed(2)} max=${validated.maxWithdrawalBirr.toFixed(2)} daily=${validated.dailyWithdrawalLimitBirr.toFixed(2)} withdrawals=${validated.withdrawalsEnabled}`;
-    const reasonText = parsed.reason ? ` | reason=${parsed.reason}` : '';
-
-    await recordAuditLog({
-      actorType: 'ADMIN',
-      actorId: req.adminPhone ?? req.adminEmail,
-      action: 'COMMISSION_CONFIG_UPDATED',
-      status: 'SUCCESS',
-      req,
-      details: `${prevSummary} -> ${nextSummary}${reasonText}`.slice(0, 495),
+      return nextSaved;
     });
 
     const history = await getCommissionHistory();

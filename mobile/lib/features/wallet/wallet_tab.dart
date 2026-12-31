@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_strings.dart';
 import '../../core/models/driver_models.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/formatters.dart';
+import '../history/driver_history_screen.dart';
 
 class WalletTab extends StatelessWidget {
   const WalletTab({super.key, required this.controller});
@@ -373,9 +375,32 @@ class WalletTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 14),
-        Text(
-          t('Transactions'),
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              t('Transactions'),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DriverHistoryScreen(
+                      controller: controller,
+                      area: DriverHistoryArea.withdrawals,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.history, size: 18),
+              label: Text(
+                controller.language == AppLanguage.am
+                    ? 'የወጪ ታሪክ'
+                    : 'Withdrawal History',
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         if (controller.transactions.isEmpty)

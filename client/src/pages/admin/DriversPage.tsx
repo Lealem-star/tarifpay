@@ -2,13 +2,16 @@ import {
   Activity,
   CheckCircle2,
   Eye,
+  History,
   Search,
   ShieldAlert,
   Users,
   Wallet,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DriverHistorySection } from '../../components/admin/DriverHistorySection';
 import { DriverPerformanceView } from '../../components/admin/DriverPerformanceView';
+import { RouteHistorySection } from '../../components/admin/RouteHistorySection';
 import { formatEtb } from '../../lib/api';
 import { useGetAdminDriversQuery } from '../../store/api/tarifpayApi';
 import type { Lang, StaffPermission } from '../../types';
@@ -29,6 +32,7 @@ export function DriversPage({
   const [vehicleFilter, setVehicleFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<'list' | 'history' | 'routes'>('list');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -89,12 +93,60 @@ export function DriversPage({
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Drivers</h1>
-        <p className="text-sm text-slate-500">
-          Manage registered drivers and inspect daily, weekly, monthly, and custom performance
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Drivers</h1>
+          <p className="text-sm text-slate-500">
+            Manage registered drivers and inspect daily, weekly, monthly, and custom performance
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setSubTab('list')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              subTab === 'list'
+                ? 'bg-[#0B2239] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            {lang === 'am' ? 'የአሽከርካሪዎች ዝርዝር' : 'Fleet List'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('history')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              subTab === 'history'
+                ? 'bg-[#0B2239] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            {lang === 'am' ? 'የአሽከርካሪዎች ታሪክ' : 'Drivers History'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('routes')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              subTab === 'routes'
+                ? 'bg-[#0B2239] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            {lang === 'am' ? 'መስመሮች እና ታሪፍ' : 'Routes & Fares History'}
+          </button>
+        </div>
       </div>
+
+      {subTab === 'history' ? (
+        <DriverHistorySection lang={lang} />
+      ) : subTab === 'routes' ? (
+        <RouteHistorySection lang={lang} />
+      ) : (
+        <>
 
       {/* Top 4 KPI Summary Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -318,6 +370,8 @@ export function DriversPage({
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

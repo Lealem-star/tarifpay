@@ -1,6 +1,7 @@
 import {
   Edit3,
   Eye,
+  History,
   Plus,
   RefreshCw,
   Search,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
+import { StaffHistorySection } from '../../components/admin/StaffHistorySection';
 import { formatAddisDate, formatEtb } from '../../lib/api';
 import {
   useGetAdminPassengersQuery,
@@ -54,6 +56,7 @@ export function UsersPage({
   const canManageStaff = permissions.includes('STAFF_MANAGE');
   const canViewPassengers = permissions.includes('PASSENGERS_VIEW');
 
+  const [staffTab, setStaffTab] = useState<'team' | 'history'>('team');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
@@ -258,8 +261,44 @@ export function UsersPage({
         </div>
       )}
 
-      {/* Staff Team Table (System Admin) */}
+      {/* Sub-navigation for Staff Team vs Read-Only Staff History (System Admin) */}
       {canManageStaff && (
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setStaffTab('team')}
+            className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+              staffTab === 'team'
+                ? 'bg-[#0B2239] text-white'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {lang === 'am' ? 'የሰራተኞች ቡድን' : 'Staff Team'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setStaffTab('history')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+              staffTab === 'history'
+                ? 'bg-[#0B2239] text-white'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+            <span>
+              {lang === 'am' ? 'የሰራተኞች እና የሚና ታሪክ' : 'Staff & Role History'}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Staff History (Read-Only) */}
+      {canManageStaff && staffTab === 'history' && (
+        <StaffHistorySection lang={lang} />
+      )}
+
+      {/* Staff Team Table (System Admin) */}
+      {canManageStaff && staffTab === 'team' && (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

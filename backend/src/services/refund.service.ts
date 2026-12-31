@@ -10,7 +10,10 @@ import { maskPhoneForRole } from '../auth/permissions';
 import { prisma } from '../lib/prisma';
 import { HttpError } from '../middleware/error';
 import { decodeOrderSeatsAndStop } from '../utils/driverSerializer';
-import { recordAuditLog } from './auditLog.service';
+import {
+  diffAuditValues,
+  recordSensitiveAuditLog,
+} from './auditLog.service';
 import { invalidateEntriesForPaymentOrderInTx } from './campaign.service';
 import {
   formatScaledDecimal,
@@ -161,229 +164,248 @@ export async function createRefundRequest(params: {
     throw new HttpError(400, 'Enter a refund reason of at least 5 characters.');
   }
 
-  const order = await prisma.paymentOrder.findFirst({
-    where: {
-      OR: [{ merchOrderId: cleanOrderRef }, { gatewayTransId: cleanOrderRef }],
-    },
-  });
-  if (!order) {
-    throw new HttpError(404, `Payment order ${cleanOrderRef} not found.`);
-  }
-  if (order.status !== 'PAID' && order.status !== 'PARTIALLY_REFUNDED') {
-    throw new HttpError(
-      400,
-      `Cannot request refund for order in status ${order.status}.`,
-    );
-  }
-
-  // Prevent concurrent or duplicate open refund requests on the same order
-  const openExisting = await prisma.refundRequest.findFirst({
-    where: {
-      paymentOrderId: order.id,
-      status: { in: ['PENDING', 'APPROVED'] },
-    },
-  });
-  if (openExisting) {
-    throw new HttpError(
-      409,
-      `An active refund request (${openExisting.id}, status=${openExisting.status}) already exists for order ${order.merchOrderId}.`,
-    );
-  }
-
-  const { seatNumbers: orderSeats } = decodeOrderSeatsAndStop(
-    order.seatNumber,
-    order.stopId,
-  );
-  const alreadyRefundedSeats = parseSeatArray(order.refundedSeatsJson);
-  const requestedSeats =
-    params.seatNumbers && params.seatNumbers.length > 0
-      ? Array.from(new Set(params.seatNumbers)).sort((a, b) => a - b)
-      : null;
-
-  let targetSeats: number[] = [];
-  if (requestedSeats) {
-    for (const s of requestedSeats) {
-      if (orderSeats.length > 0 && !orderSeats.includes(s)) {
+  const created = await prisma.$transaction(
+    async (tx) => {
+      const order = await tx.paymentOrder.findFirst({
+        where: {
+          OR: [{ merchOrderId: cleanOrderRef }, { gatewayTransId: cleanOrderRef }],
+        },
+      });
+      if (!order) {
+        throw new HttpError(404, `Payment order ${cleanOrderRef} not found.`);
+      }
+      if (order.status !== 'PAID' && order.status !== 'PARTIALLY_REFUNDED') {
         throw new HttpError(
           400,
-          `Seat ${s} does not belong to order ${order.merchOrderId}.`,
+          `Cannot request refund for order in status ${order.status}.`,
         );
       }
-      if (alreadyRefundedSeats.includes(s)) {
+
+      // Prevent concurrent or duplicate open refund requests on the same order
+      const openExisting = await tx.refundRequest.findFirst({
+        where: {
+          paymentOrderId: order.id,
+          status: { in: ['PENDING', 'APPROVED'] },
+        },
+      });
+      if (openExisting) {
         throw new HttpError(
           409,
-          `Seat ${s} on order ${order.merchOrderId} has already been refunded.`,
+          `An active refund request (${openExisting.id}, status=${openExisting.status}) already exists for order ${order.merchOrderId}.`,
         );
       }
-    }
-    targetSeats = requestedSeats;
-  } else {
-    targetSeats = orderSeats.filter((s) => !alreadyRefundedSeats.includes(s));
-  }
 
-  // Locate original FARE transaction for exact commission split snapshot
-  const fareRefs = [order.merchOrderId, order.gatewayTransId].filter(
-    (r): r is string => Boolean(r && r.trim().length > 0),
-  );
-  const originalTx = await prisma.transaction.findFirst({
-    where: {
-      driverId: order.driverId,
-      type: TransactionType.FARE,
-      status: TransactionStatus.COMPLETED,
-      ...(fareRefs.length > 0 ? { reference: { in: fareRefs } } : { tripId: order.tripId }),
-    },
-    orderBy: { createdAt: 'desc' },
-  });
+      const { seatNumbers: orderSeats } = decodeOrderSeatsAndStop(
+        order.seatNumber,
+        order.stopId,
+      );
+      const alreadyRefundedSeats = parseSeatArray(order.refundedSeatsJson);
+      const requestedSeats =
+        params.seatNumbers && params.seatNumbers.length > 0
+          ? Array.from(new Set(params.seatNumbers)).sort((a, b) => a - b)
+          : null;
 
-  const orderGrossCents = parseScaledDecimal(
-    originalTx?.grossAmount ?? order.amount,
-    2,
-  );
-  const orderCommissionCents = parseScaledDecimal(
-    originalTx?.commissionAmount ?? new Prisma.Decimal('0.00'),
-    2,
-  );
-  const orderAddisCents = parseScaledDecimal(
-    originalTx?.addispayShareAmount ?? new Prisma.Decimal('0.00'),
-    2,
-  );
-  const orderTarifCents = orderCommissionCents - orderAddisCents;
-  const orderDriverNetCents = orderGrossCents - orderCommissionCents;
+      let targetSeats: number[] = [];
+      if (requestedSeats) {
+        for (const s of requestedSeats) {
+          if (orderSeats.length > 0 && !orderSeats.includes(s)) {
+            throw new HttpError(
+              400,
+              `Seat ${s} does not belong to order ${order.merchOrderId}.`,
+            );
+          }
+          if (alreadyRefundedSeats.includes(s)) {
+            throw new HttpError(
+              409,
+              `Seat ${s} on order ${order.merchOrderId} has already been refunded.`,
+            );
+          }
+        }
+        targetSeats = requestedSeats;
+      } else {
+        targetSeats = orderSeats.filter((s) => !alreadyRefundedSeats.includes(s));
+      }
 
-  // Subtract amounts already reversed by prior APPROVED/COMPLETED requests on this order
-  const priorReversed = await prisma.refundRequest.aggregate({
-    where: {
-      paymentOrderId: order.id,
-      status: { in: ['APPROVED', 'COMPLETED'] },
-    },
-    _sum: {
-      grossAmount: true,
-      driverNetReversal: true,
-      commissionReversal: true,
-      addispayShareReversal: true,
-      tarifpayShareReversal: true,
-    },
-  });
-
-  const remainingGrossCents =
-    orderGrossCents -
-    parseScaledDecimal(priorReversed._sum.grossAmount ?? '0.00', 2);
-  const remainingDriverNetCents =
-    orderDriverNetCents -
-    parseScaledDecimal(priorReversed._sum.driverNetReversal ?? '0.00', 2);
-  const remainingCommissionCents =
-    orderCommissionCents -
-    parseScaledDecimal(priorReversed._sum.commissionReversal ?? '0.00', 2);
-  const remainingAddisCents =
-    orderAddisCents -
-    parseScaledDecimal(priorReversed._sum.addispayShareReversal ?? '0.00', 2);
-  const remainingTarifCents = remainingCommissionCents - remainingAddisCents;
-
-  if (remainingGrossCents <= 0n) {
-    throw new HttpError(409, `Order ${order.merchOrderId} has no refundable balance left.`);
-  }
-
-  const totalSeatsCount = BigInt(Math.max(1, orderSeats.length));
-  const remainingSeatsCount = Math.max(
-    1,
-    orderSeats.length - alreadyRefundedSeats.length,
-  );
-  const isFullRemainder =
-    !requestedSeats ||
-    orderSeats.length <= 1 ||
-    targetSeats.length >= remainingSeatsCount;
-
-  let grossReversalCents: bigint;
-  let commissionReversalCents: bigint;
-  let addisReversalCents: bigint;
-  let tarifReversalCents: bigint;
-  let driverNetReversalCents: bigint;
-
-  if (isFullRemainder) {
-    grossReversalCents = remainingGrossCents;
-    commissionReversalCents = remainingCommissionCents;
-    addisReversalCents = remainingAddisCents;
-    tarifReversalCents = remainingTarifCents;
-    driverNetReversalCents = remainingDriverNetCents;
-  } else {
-    const seatsCount = BigInt(targetSeats.length);
-    grossReversalCents = roundDivHalfUp(
-      orderGrossCents * seatsCount,
-      totalSeatsCount,
-    );
-    if (grossReversalCents > remainingGrossCents) {
-      grossReversalCents = remainingGrossCents;
-    }
-    commissionReversalCents = roundDivHalfUp(
-      orderCommissionCents * seatsCount,
-      totalSeatsCount,
-    );
-    if (commissionReversalCents > remainingCommissionCents) {
-      commissionReversalCents = remainingCommissionCents;
-    }
-    addisReversalCents = roundDivHalfUp(
-      orderAddisCents * seatsCount,
-      totalSeatsCount,
-    );
-    if (addisReversalCents > commissionReversalCents) {
-      addisReversalCents = commissionReversalCents;
-    }
-    tarifReversalCents = commissionReversalCents - addisReversalCents;
-    driverNetReversalCents = grossReversalCents - commissionReversalCents;
-  }
-
-  const created = await prisma.refundRequest.create({
-    data: {
-      merchOrderId: order.merchOrderId,
-      paymentOrderId: order.id,
-      transactionId: originalTx?.id ?? null,
-      driverId: order.driverId,
-      passengerId: order.passengerId,
-      seatNumbersJson:
-        targetSeats.length > 0 ? JSON.stringify(targetSeats) : null,
-      grossAmount: formatScaledDecimal(grossReversalCents, 2),
-      driverNetReversal: formatScaledDecimal(driverNetReversalCents, 2),
-      commissionReversal: formatScaledDecimal(commissionReversalCents, 2),
-      addispayShareReversal: formatScaledDecimal(addisReversalCents, 2),
-      tarifpayShareReversal: formatScaledDecimal(tarifReversalCents, 2),
-      reason: cleanReason.slice(0, 300),
-      status: RefundRequestStatus.PENDING,
-      requestedById: params.requestedById,
-    },
-    include: {
-      driver: {
-        select: {
-          id: true,
-          fullName: true,
-          phone: true,
-          driverCode: true,
-          plateNumber: true,
-          balance: true,
+      // Locate original FARE transaction for exact commission split snapshot
+      const fareRefs = [order.merchOrderId, order.gatewayTransId].filter(
+        (r): r is string => Boolean(r && r.trim().length > 0),
+      );
+      const originalTx = await tx.transaction.findFirst({
+        where: {
+          driverId: order.driverId,
+          type: TransactionType.FARE,
+          status: TransactionStatus.COMPLETED,
+          ...(fareRefs.length > 0 ? { reference: { in: fareRefs } } : { tripId: order.tripId }),
         },
-      },
-      passenger: {
-        select: { id: true, fullName: true, phone: true },
-      },
-      requestedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-      reviewedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-      completedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-    },
-  });
+        orderBy: { createdAt: 'desc' },
+      });
 
-  recordAuditLog({
-    actorType: 'ADMIN',
-    actorId: params.actorLabel ?? params.requestedById,
-    action: 'REFUND_REQUEST_CREATED',
-    status: 'SUCCESS',
-    req: params.req,
-    details: `req=${created.id} order=${order.merchOrderId} gross=${Number(created.grossAmount).toFixed(2)}`,
-  });
+      const orderGrossCents = parseScaledDecimal(
+        originalTx?.grossAmount ?? order.amount,
+        2,
+      );
+      const orderCommissionCents = parseScaledDecimal(
+        originalTx?.commissionAmount ?? new Prisma.Decimal('0.00'),
+        2,
+      );
+      const orderAddisCents = parseScaledDecimal(
+        originalTx?.addispayShareAmount ?? new Prisma.Decimal('0.00'),
+        2,
+      );
+      const orderTarifCents = orderCommissionCents - orderAddisCents;
+      const orderDriverNetCents = orderGrossCents - orderCommissionCents;
+
+      // Subtract amounts already reversed by prior APPROVED/COMPLETED requests on this order
+      const priorReversed = await tx.refundRequest.aggregate({
+        where: {
+          paymentOrderId: order.id,
+          status: { in: ['APPROVED', 'COMPLETED'] },
+        },
+        _sum: {
+          grossAmount: true,
+          driverNetReversal: true,
+          commissionReversal: true,
+          addispayShareReversal: true,
+          tarifpayShareReversal: true,
+        },
+      });
+
+      const remainingGrossCents =
+        orderGrossCents -
+        parseScaledDecimal(priorReversed._sum.grossAmount ?? '0.00', 2);
+      const remainingDriverNetCents =
+        orderDriverNetCents -
+        parseScaledDecimal(priorReversed._sum.driverNetReversal ?? '0.00', 2);
+      const remainingCommissionCents =
+        orderCommissionCents -
+        parseScaledDecimal(priorReversed._sum.commissionReversal ?? '0.00', 2);
+      const remainingAddisCents =
+        orderAddisCents -
+        parseScaledDecimal(priorReversed._sum.addispayShareReversal ?? '0.00', 2);
+      const remainingTarifCents = remainingCommissionCents - remainingAddisCents;
+
+      if (remainingGrossCents <= 0n) {
+        throw new HttpError(409, `Order ${order.merchOrderId} has no refundable balance left.`);
+      }
+
+      const totalSeatsCount = BigInt(Math.max(1, orderSeats.length));
+      const remainingSeatsCount = Math.max(
+        1,
+        orderSeats.length - alreadyRefundedSeats.length,
+      );
+      const isFullRemainder =
+        !requestedSeats ||
+        orderSeats.length <= 1 ||
+        targetSeats.length >= remainingSeatsCount;
+
+      let grossReversalCents: bigint;
+      let commissionReversalCents: bigint;
+      let addisReversalCents: bigint;
+      let tarifReversalCents: bigint;
+      let driverNetReversalCents: bigint;
+
+      if (isFullRemainder) {
+        grossReversalCents = remainingGrossCents;
+        commissionReversalCents = remainingCommissionCents;
+        addisReversalCents = remainingAddisCents;
+        tarifReversalCents = remainingTarifCents;
+        driverNetReversalCents = remainingDriverNetCents;
+      } else {
+        const seatsCount = BigInt(targetSeats.length);
+        grossReversalCents = roundDivHalfUp(
+          orderGrossCents * seatsCount,
+          totalSeatsCount,
+        );
+        if (grossReversalCents > remainingGrossCents) {
+          grossReversalCents = remainingGrossCents;
+        }
+        commissionReversalCents = roundDivHalfUp(
+          orderCommissionCents * seatsCount,
+          totalSeatsCount,
+        );
+        if (commissionReversalCents > remainingCommissionCents) {
+          commissionReversalCents = remainingCommissionCents;
+        }
+        addisReversalCents = roundDivHalfUp(
+          orderAddisCents * seatsCount,
+          totalSeatsCount,
+        );
+        if (addisReversalCents > commissionReversalCents) {
+          addisReversalCents = commissionReversalCents;
+        }
+        tarifReversalCents = commissionReversalCents - addisReversalCents;
+        driverNetReversalCents = grossReversalCents - commissionReversalCents;
+      }
+
+      const createdRow = await tx.refundRequest.create({
+        data: {
+          merchOrderId: order.merchOrderId,
+          paymentOrderId: order.id,
+          transactionId: originalTx?.id ?? null,
+          driverId: order.driverId,
+          passengerId: order.passengerId,
+          seatNumbersJson:
+            targetSeats.length > 0 ? JSON.stringify(targetSeats) : null,
+          grossAmount: formatScaledDecimal(grossReversalCents, 2),
+          driverNetReversal: formatScaledDecimal(driverNetReversalCents, 2),
+          commissionReversal: formatScaledDecimal(commissionReversalCents, 2),
+          addispayShareReversal: formatScaledDecimal(addisReversalCents, 2),
+          tarifpayShareReversal: formatScaledDecimal(tarifReversalCents, 2),
+          reason: cleanReason.slice(0, 300),
+          status: RefundRequestStatus.PENDING,
+          requestedById: params.requestedById,
+        },
+        include: {
+          driver: {
+            select: {
+              id: true,
+              fullName: true,
+              phone: true,
+              driverCode: true,
+              plateNumber: true,
+              balance: true,
+            },
+          },
+          passenger: {
+            select: { id: true, fullName: true, phone: true },
+          },
+          requestedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+          reviewedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+          completedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+        },
+      });
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: params.actorLabel ?? params.requestedById,
+        action: 'REFUND_REQUEST_CREATED',
+        status: 'SUCCESS',
+        targetType: 'REFUND_REQUEST',
+        targetId: createdRow.id,
+        previousValues: null,
+        newValues: {
+          merchOrderId: createdRow.merchOrderId,
+          status: createdRow.status,
+          seatNumbers: targetSeats,
+          grossAmount: createdRow.grossAmount,
+          driverNetReversal: createdRow.driverNetReversal,
+          commissionReversal: createdRow.commissionReversal,
+          reason: cleanReason,
+        },
+        req: params.req,
+        details: `req=${createdRow.id} order=${createdRow.merchOrderId} gross=${Number(createdRow.grossAmount).toFixed(2)} reason=${cleanReason}`,
+      });
+
+      return createdRow;
+    },
+    { maxWait: 15000, timeout: 25000 },
+  );
 
   return created;
 }
@@ -555,6 +577,37 @@ export async function approveRefundRequest(params: {
         ),
       });
 
+      const diff = diffAuditValues(
+        {
+          status: existing.status,
+          reviewedById: existing.reviewedById,
+          reviewNote: existing.reviewNote,
+          driverBalanceShortfall: existing.driverBalanceShortfall,
+          driverBalance: driver.balance,
+        },
+        {
+          status: updatedReq.status,
+          reviewedById: updatedReq.reviewedById,
+          reviewNote: updatedReq.reviewNote,
+          driverBalanceShortfall: updatedReq.driverBalanceShortfall,
+          driverBalance: updatedReq.driver?.balance ?? driver.balance,
+          invalidatedEntries: invalidation.invalidatedEntryNumbers,
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: reviewerLabel ?? reviewerId,
+        action: 'REFUND_REQUEST_APPROVED',
+        status: 'SUCCESS',
+        targetType: 'REFUND_REQUEST',
+        targetId: updatedReq.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req,
+        details: `req=${updatedReq.id} order=${updatedReq.merchOrderId} gross=${Number(updatedReq.grossAmount).toFixed(2)} shortfall=${Number(updatedReq.driverBalanceShortfall).toFixed(2)}`,
+      });
+
       return {
         refundRequest: updatedReq,
         invalidatedEntryNumbers: invalidation.invalidatedEntryNumbers,
@@ -562,15 +615,6 @@ export async function approveRefundRequest(params: {
     },
     { maxWait: 20000, timeout: 45000 },
   );
-
-  recordAuditLog({
-    actorType: 'ADMIN',
-    actorId: reviewerLabel ?? reviewerId,
-    action: 'REFUND_REQUEST_APPROVED',
-    status: 'SUCCESS',
-    req,
-    details: `req=${result.refundRequest.id} order=${result.refundRequest.merchOrderId} gross=${Number(result.refundRequest.grossAmount).toFixed(2)} shortfall=${Number(result.refundRequest.driverBalanceShortfall).toFixed(2)}`,
-  });
 
   return result;
 }
@@ -587,80 +631,102 @@ export async function rejectRefundRequest(params: {
     throw new HttpError(400, 'Enter a rejection note (min 3 characters).');
   }
 
-  const existing = await prisma.refundRequest.findUnique({
-    where: { id: params.requestId },
-  });
-  if (!existing) {
-    throw new HttpError(404, 'Refund request not found.');
-  }
-  if (existing.requestedById === params.reviewerId) {
-    throw new HttpError(
-      403,
-      'You cannot reject your own refund request.',
-    );
-  }
-  if (existing.status !== 'PENDING') {
-    throw new HttpError(
-      409,
-      `Refund request is already ${existing.status}.`,
-    );
-  }
+  return prisma.$transaction(
+    async (tx) => {
+      const existing = await tx.refundRequest.findUnique({
+        where: { id: params.requestId },
+      });
+      if (!existing) {
+        throw new HttpError(404, 'Refund request not found.');
+      }
+      if (existing.requestedById === params.reviewerId) {
+        throw new HttpError(
+          403,
+          'You cannot reject your own refund request.',
+        );
+      }
+      if (existing.status !== 'PENDING') {
+        throw new HttpError(
+          409,
+          `Refund request is already ${existing.status}.`,
+        );
+      }
 
-  const claimed = await prisma.refundRequest.updateMany({
-    where: {
-      id: existing.id,
-      status: RefundRequestStatus.PENDING,
-      requestedById: { not: params.reviewerId },
-    },
-    data: {
-      status: RefundRequestStatus.REJECTED,
-      reviewedById: params.reviewerId,
-      reviewedAt: new Date(),
-      reviewNote: cleanNote.slice(0, 300),
-    },
-  });
-  if (claimed.count !== 1) {
-    throw new HttpError(409, 'Refund request was already processed concurrently.');
-  }
-
-  const updated = await prisma.refundRequest.findUniqueOrThrow({
-    where: { id: existing.id },
-    include: {
-      driver: {
-        select: {
-          id: true,
-          fullName: true,
-          phone: true,
-          driverCode: true,
-          plateNumber: true,
-          balance: true,
+      const claimed = await tx.refundRequest.updateMany({
+        where: {
+          id: existing.id,
+          status: RefundRequestStatus.PENDING,
+          requestedById: { not: params.reviewerId },
         },
-      },
-      passenger: {
-        select: { id: true, fullName: true, phone: true },
-      },
-      requestedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-      reviewedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-      completedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
+        data: {
+          status: RefundRequestStatus.REJECTED,
+          reviewedById: params.reviewerId,
+          reviewedAt: new Date(),
+          reviewNote: cleanNote.slice(0, 300),
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new HttpError(409, 'Refund request was already processed concurrently.');
+      }
+
+      const updated = await tx.refundRequest.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: {
+          driver: {
+            select: {
+              id: true,
+              fullName: true,
+              phone: true,
+              driverCode: true,
+              plateNumber: true,
+              balance: true,
+            },
+          },
+          passenger: {
+            select: { id: true, fullName: true, phone: true },
+          },
+          requestedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+          reviewedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+          completedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+        },
+      });
+
+      const diff = diffAuditValues(
+        {
+          status: existing.status,
+          reviewedById: existing.reviewedById,
+          reviewNote: existing.reviewNote,
+        },
+        {
+          status: updated.status,
+          reviewedById: updated.reviewedById,
+          reviewNote: cleanNote,
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: params.reviewerLabel ?? params.reviewerId,
+        action: 'REFUND_REQUEST_REJECTED',
+        status: 'SUCCESS',
+        targetType: 'REFUND_REQUEST',
+        targetId: updated.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req: params.req,
+        details: `req=${updated.id} note=${cleanNote}`,
+      });
+
+      return updated;
     },
-  });
-
-  recordAuditLog({
-    actorType: 'ADMIN',
-    actorId: params.reviewerLabel ?? params.reviewerId,
-    action: 'REFUND_REQUEST_REJECTED',
-    status: 'SUCCESS',
-    req: params.req,
-    details: `req=${updated.id} note=${cleanNote.slice(0, 120)}`,
-  });
-
-  return updated;
+    { maxWait: 15000, timeout: 20000 },
+  );
 }
 
 /**
@@ -682,77 +748,99 @@ export async function completeRefundRequest(params: {
     );
   }
 
-  const existing = await prisma.refundRequest.findUnique({
-    where: { id: params.requestId },
-  });
-  if (!existing) {
-    throw new HttpError(404, 'Refund request not found.');
-  }
-  if (existing.requestedById === params.completedById) {
-    throw new HttpError(
-      403,
-      'Requester cannot mark their own refund request as completed.',
-    );
-  }
-  if (existing.status !== 'APPROVED') {
-    throw new HttpError(
-      409,
-      `Only APPROVED refund requests can be marked COMPLETED (current status: ${existing.status}).`,
-    );
-  }
+  return prisma.$transaction(
+    async (tx) => {
+      const existing = await tx.refundRequest.findUnique({
+        where: { id: params.requestId },
+      });
+      if (!existing) {
+        throw new HttpError(404, 'Refund request not found.');
+      }
+      if (existing.requestedById === params.completedById) {
+        throw new HttpError(
+          403,
+          'Requester cannot mark their own refund request as completed.',
+        );
+      }
+      if (existing.status !== 'APPROVED') {
+        throw new HttpError(
+          409,
+          `Only APPROVED refund requests can be marked COMPLETED (current status: ${existing.status}).`,
+        );
+      }
 
-  const claimed = await prisma.refundRequest.updateMany({
-    where: {
-      id: existing.id,
-      status: RefundRequestStatus.APPROVED,
-    },
-    data: {
-      status: RefundRequestStatus.COMPLETED,
-      transferReference: cleanRef,
-      completedById: params.completedById,
-      completedAt: new Date(),
-    },
-  });
-  if (claimed.count !== 1) {
-    throw new HttpError(409, 'Refund request was already completed concurrently.');
-  }
-
-  const updated = await prisma.refundRequest.findUniqueOrThrow({
-    where: { id: existing.id },
-    include: {
-      driver: {
-        select: {
-          id: true,
-          fullName: true,
-          phone: true,
-          driverCode: true,
-          plateNumber: true,
-          balance: true,
+      const claimed = await tx.refundRequest.updateMany({
+        where: {
+          id: existing.id,
+          status: RefundRequestStatus.APPROVED,
         },
-      },
-      passenger: {
-        select: { id: true, fullName: true, phone: true },
-      },
-      requestedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-      reviewedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
-      completedBy: {
-        select: { id: true, fullName: true, role: true },
-      },
+        data: {
+          status: RefundRequestStatus.COMPLETED,
+          transferReference: cleanRef,
+          completedById: params.completedById,
+          completedAt: new Date(),
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new HttpError(409, 'Refund request was already completed concurrently.');
+      }
+
+      const updated = await tx.refundRequest.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: {
+          driver: {
+            select: {
+              id: true,
+              fullName: true,
+              phone: true,
+              driverCode: true,
+              plateNumber: true,
+              balance: true,
+            },
+          },
+          passenger: {
+            select: { id: true, fullName: true, phone: true },
+          },
+          requestedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+          reviewedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+          completedBy: {
+            select: { id: true, fullName: true, role: true },
+          },
+        },
+      });
+
+      const diff = diffAuditValues(
+        {
+          status: existing.status,
+          transferReference: existing.transferReference,
+          completedById: existing.completedById,
+        },
+        {
+          status: updated.status,
+          transferReference: updated.transferReference,
+          completedById: updated.completedById,
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'ADMIN',
+        actorId: params.completedByLabel ?? params.completedById,
+        action: 'REFUND_REQUEST_COMPLETED',
+        status: 'SUCCESS',
+        targetType: 'REFUND_REQUEST',
+        targetId: updated.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req: params.req,
+        details: `req=${updated.id} transferRef=${cleanRef}`,
+      });
+
+      return updated;
     },
-  });
-
-  recordAuditLog({
-    actorType: 'ADMIN',
-    actorId: params.completedByLabel ?? params.completedById,
-    action: 'REFUND_REQUEST_COMPLETED',
-    status: 'SUCCESS',
-    req: params.req,
-    details: `req=${updated.id} transferRef=${cleanRef}`,
-  });
-
-  return updated;
+    { maxWait: 15000, timeout: 20000 },
+  );
 }

@@ -330,6 +330,10 @@ export interface AdminAuditLogItem {
   actorId: string | null;
   action: string;
   status: string;
+  targetType?: string | null;
+  targetId?: string | null;
+  previousValues?: string | null;
+  newValues?: string | null;
   ip: string | null;
   details: string | null;
   createdAt: string;
@@ -343,6 +347,247 @@ export interface AdminAuditLogsResponse {
   totalPages: number;
   latestDate: string | null;
   effectiveDate: string | null;
+}
+
+export interface HistoryChangeDiff {
+  field: string;
+  labelEn: string;
+  labelAm: string;
+  oldValue: string;
+  newValue: string;
+}
+
+export interface ReadableHistoryItem {
+  id: string;
+  area:
+    | 'STAFF'
+    | 'MONEY_SETTINGS'
+    | 'SYSTEM_SETTINGS'
+    | 'DRIVERS'
+    | 'ROUTES'
+    | 'CAMPAIGNS'
+    | 'REFUNDS_WITHDRAWALS';
+  action: string;
+  actorName: string;
+  actorRole: string | null;
+  targetId: string | null;
+  targetName: string;
+  summaryEn: string;
+  summaryAm: string;
+  changes: HistoryChangeDiff[];
+  createdAt: string;
+}
+
+export interface StaffRoleHolderRecord {
+  id: string;
+  staffId: string | null;
+  fullName: string;
+  maskedPhone: string | null;
+  role: StaffRole;
+  roleLabelEn: string;
+  roleLabelAm: string;
+  startedAt: string | null;
+  startedAtRecorded: boolean;
+  endedAt: string | null;
+  status: 'CURRENT' | 'FORMER' | 'DEACTIVATED';
+  sourceNoteEn: string;
+  sourceNoteAm: string;
+}
+
+export interface HistoryPersonOption {
+  id: string;
+  label: string;
+}
+
+export interface StaffHistoryResponse {
+  roleHolders: StaffRoleHolderRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface MoneyConfigPeriodRecord {
+  id: string;
+  commissionPercent: string;
+  withdrawalsEnabled: boolean | null;
+  minWithdrawalBirr: string;
+  maxWithdrawalBirr: string;
+  dailyWithdrawalLimitBirr: string;
+  changedByName: string;
+  reason: string | null;
+  appliedFrom: string | null;
+  appliedUntil: string | null;
+  isCurrent: boolean;
+}
+
+export interface MoneySettingsHistoryResponse {
+  periods: MoneyConfigPeriodRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface SystemSettingPeriodRecord {
+  id: string;
+  appName: string;
+  supportEmail: string;
+  defaultLanguage: string;
+  maintenanceMode: boolean | null;
+  requireMfaForStaff: boolean | null;
+  minPasswordLength: string;
+  maxFailedLoginAttempts: string;
+  sessionTimeoutMinutes: string;
+  changedByName: string;
+  appliedFrom: string | null;
+  appliedUntil: string | null;
+  isCurrent: boolean;
+}
+
+export interface SystemSettingsHistoryResponse {
+  periods: SystemSettingPeriodRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface DriverLifecycleSummaryRecord {
+  driverId: string;
+  fullName: string;
+  driverCode: string;
+  maskedPhone: string;
+  carModel: string;
+  plateNumber: string;
+  registeredAt: string;
+  verifiedStatus: 'VERIFIED' | 'PENDING' | 'SUSPENDED';
+  verifiedAt: string | null;
+  verifiedByName: string;
+  maskedPayoutAccount: string | null;
+  payoutAccountType: string | null;
+  payoutUpdatedAt: string | null;
+}
+
+export interface DriversHistoryResponse {
+  lifecycle: DriverLifecycleSummaryRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface RouteFareSummaryRecord {
+  routeId: string;
+  driverId: string;
+  driverName: string;
+  driverCode: string;
+  plateNumber: string;
+  fromName: string;
+  toName: string;
+  currentFare: string;
+  previousFare: string;
+  isActive: boolean;
+  createdAt: string;
+  lastFareChangedAt: string | null;
+}
+
+export interface RoutesHistoryResponse {
+  routes: RouteFareSummaryRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface CampaignLifecycleSummaryRecord {
+  campaignId: string;
+  name: string;
+  code: string;
+  status: string;
+  createdByName: string;
+  createdAt: string;
+  approvedByName: string;
+  approvedAt: string | null;
+  approvalReference: string | null;
+  frozenCount: number;
+  drawnCount: number;
+  verifiedWinnersCount: number;
+  awardedWinnersCount: number;
+}
+
+export interface CampaignsHistoryResponse {
+  campaigns: CampaignLifecycleSummaryRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface WithdrawalSummaryRecord {
+  transactionId: string;
+  driverId: string;
+  driverName: string;
+  driverCode: string;
+  maskedPhone: string;
+  amount: string;
+  status: string;
+  maskedPayoutAccount: string | null;
+  failureReason: string | null;
+  requestedAt: string;
+  updatedAt: string;
+}
+
+export interface WithdrawalsHistoryResponse {
+  withdrawals: WithdrawalSummaryRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface RefundSummaryRecord {
+  refundId: string;
+  merchOrderId: string;
+  driverName: string;
+  driverCode: string;
+  maskedDriverPhone: string;
+  passengerName: string | null;
+  maskedPassengerPhone: string | null;
+  grossAmount: string;
+  status: string;
+  reason: string;
+  requestedByName: string;
+  reviewedByName: string;
+  completedByName: string;
+  transferReference: string | null;
+  requestedAt: string;
+  reviewedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface RefundsHistoryResponse {
+  refunds: RefundSummaryRecord[];
+  items: ReadableHistoryItem[];
+  people: HistoryPersonOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }
 
 export interface DriverSummary {
@@ -562,7 +807,10 @@ export interface OverviewResponse {
     pendingWithdrawals?: number;
     pendingRefundRequests?: number;
     pendingCampaignApprovals?: number;
+    activeBannersCount?: number;
     activeStaffCount?: number;
+    auditEvents24h?: number;
+    auditFailures24h?: number;
     grossVolume?: number;
     driverNetVolume?: number;
     totalCommission?: number;
@@ -583,6 +831,31 @@ export interface OverviewResponse {
       totalTrips: number;
       totalRoutes: number;
       totalPassengers: number;
+      pendingVerificationQueue?: Array<{
+        id: string;
+        fullName: string;
+        driverCode: string;
+        carModel: string;
+        plateNumber: string;
+        createdAt: string;
+      }>;
+    };
+    finance?: {
+      commissionConfigured: boolean;
+      commissionPercent: number;
+      withdrawalsEnabled: boolean;
+      minWithdrawalBirr: number;
+      maxWithdrawalBirr: number;
+      dailyWithdrawalLimitBirr: number;
+      pendingWithdrawalItems: Array<{
+        id: string;
+        amount: number;
+        status: string;
+        driverName: string;
+        driverCode: string;
+        plateNumber: string;
+        createdAt: string;
+      }>;
     };
     campaigns: {
       activeCount: number;
@@ -590,6 +863,7 @@ export interface OverviewResponse {
       pendingApprovalCount: number;
       closedCount: number;
       totalValidEntries: number;
+      activeBannersCount?: number;
       items: Array<{
         id: string;
         name: string;
@@ -625,6 +899,12 @@ export interface OverviewResponse {
     governance?: {
       activeStaffCount: number;
       totalStaffCount: number;
+      auditEvents24h?: number;
+      auditFailures24h?: number;
+      staffByRole?: Array<{
+        role: StaffRole;
+        count: number;
+      }>;
       recentAuditLogs: Array<{
         id: string;
         actorType: string;
@@ -634,6 +914,15 @@ export interface OverviewResponse {
         details: string | null;
         createdAt: string;
       }>;
+    };
+    system?: {
+      maintenanceMode: boolean;
+      requireMfaForStaff: boolean;
+      addispayMode: string;
+      addispayConfigured: boolean;
+      smsConfigured: boolean;
+      dbHealthy: boolean;
+      failedWebhooksLast24h: number;
     };
   };
   dailyRevenue: Array<{

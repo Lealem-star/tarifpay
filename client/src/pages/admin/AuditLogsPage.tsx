@@ -36,6 +36,18 @@ function getPageNumbers(current: number, total: number): Array<number | 'ellipsi
   return pages;
 }
 
+function parseAuditJson(raw?: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuditLogsPage({ lang = 'en' }: AuditLogsPageProps) {
   const [dateMode, setDateMode] = useState<DateMode>('latest');
   const [selectedDate, setSelectedDate] = useState('');
@@ -384,8 +396,14 @@ export function AuditLogsPage({ lang = 'en' }: AuditLogsPageProps) {
                         </span>
                       ) : null}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono font-bold text-slate-900">
-                      {log.action}
+                    <td className="px-4 py-3 font-mono font-bold text-slate-900">
+                      <div>{log.action}</div>
+                      {log.targetType && (
+                        <div className="mt-0.5 text-[10px] font-medium text-slate-500">
+                          {log.targetType}
+                          {log.targetId ? `: ${log.targetId}` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -401,8 +419,49 @@ export function AuditLogsPage({ lang = 'en' }: AuditLogsPageProps) {
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-500">
                       {log.ip ?? '-'}
                     </td>
-                    <td className="max-w-md px-4 py-3 text-slate-600">
-                      {log.details ?? '-'}
+                    <td className="max-w-lg px-4 py-3 text-slate-600">
+                      {log.details && (
+                        <div className="break-words">{log.details}</div>
+                      )}
+                      {(() => {
+                        const prev = parseAuditJson(log.previousValues);
+                        const next = parseAuditJson(log.newValues);
+                        if (!prev && !next) {
+                          return log.details ? null : '-';
+                        }
+                        const keys = Array.from(
+                          new Set([
+                            ...Object.keys(prev ?? {}),
+                            ...Object.keys(next ?? {}),
+                          ]),
+                        );
+                        return (
+                          <div className="mt-1.5 space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px]">
+                            {keys.map((k) => (
+                              <div key={k} className="break-all font-mono">
+                                <span className="font-bold text-slate-700">{k}:</span>{' '}
+                                {prev && k in prev ? (
+                                  <>
+                                    <span className="text-rose-700">
+                                      {typeof prev[k] === 'object'
+                                        ? JSON.stringify(prev[k])
+                                        : String(prev[k])}
+                                    </span>
+                                    <span className="mx-1 text-slate-400">→</span>
+                                  </>
+                                ) : null}
+                                {next && k in next ? (
+                                  <span className="text-emerald-700">
+                                    {typeof next[k] === 'object'
+                                      ? JSON.stringify(next[k])
+                                      : String(next[k])}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))

@@ -12,6 +12,7 @@ import {
   getCommissionConfigRecord,
 } from '../services/commission.service';
 import { emitDriverEvent } from '../services/driverEvents.service';
+import { getRefundsHistory } from '../services/history.service';
 import {
   exposeDevOtp,
   issueOtp,
@@ -568,5 +569,23 @@ passengerRouter.patch(
         totalSpent: Number(updated.totalSpent),
       },
     });
+  }),
+);
+
+passengerRouter.get(
+  '/refund-history',
+  requirePassenger,
+  asyncHandler(async (req, res) => {
+    const result = await getRefundsHistory({
+      passengerId: req.passengerId!,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+    res.json(result);
   }),
 );

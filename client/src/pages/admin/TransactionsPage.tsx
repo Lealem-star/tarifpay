@@ -1,6 +1,7 @@
-import { AlertTriangle, RefreshCw, Search } from 'lucide-react';
+import { AlertTriangle, History, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
+import { WithdrawalsHistorySection } from '../../components/admin/WithdrawalsHistorySection';
 import { formatAddisDate, formatEtb } from '../../lib/api';
 import {
   useCreateRefundRequestMutation,
@@ -25,6 +26,7 @@ export function TransactionsLedgerView({
   const canRequestRefund = permissions.includes('REFUNDS_REQUEST');
   const canViewFinance = permissions.includes('FINANCIAL_SUMMARY_VIEW');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [subTab, setSubTab] = useState<'ledger' | 'history'>('ledger');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
@@ -140,16 +142,50 @@ export function TransactionsLedgerView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void refetch()}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isWithdrawal && (
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setSubTab('ledger')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  subTab === 'ledger'
+                    ? 'bg-[#0B2239] text-white'
+                    : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {lang === 'am' ? 'የወጪ ጥያቄዎች' : 'Withdrawals Queue'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('history')}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  subTab === 'history'
+                    ? 'bg-[#0B2239] text-white'
+                    : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <History className="h-3.5 w-3.5" />
+                {lang === 'am' ? 'የሁኔታ ታሪክ' : 'Status History'}
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {isWithdrawal && subTab === 'history' ? (
+        <WithdrawalsHistorySection lang={lang} />
+      ) : (
+        <>
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex min-w-64 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
@@ -440,6 +476,8 @@ export function TransactionsLedgerView({
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

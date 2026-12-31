@@ -1,4 +1,5 @@
 import {
+  History,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -6,6 +7,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
+import { RefundsHistorySection } from '../../components/admin/RefundsHistorySection';
 import { formatAddisDate, formatEtb } from '../../lib/api';
 import {
   useApproveRefundRequestMutation,
@@ -40,6 +42,7 @@ export function RefundsPage({
   const canViewFinance = permissions.includes('FINANCIAL_SUMMARY_VIEW');
 
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('ALL');
+  const [subTab, setSubTab] = useState<'requests' | 'history'>('requests');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const {
@@ -192,7 +195,32 @@ export function RefundsPage({
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setSubTab('requests')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                subTab === 'requests'
+                  ? 'bg-[#0B2239] text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {lang === 'am' ? 'የተመላሽ ጥያቄዎች' : 'Refund Requests'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('history')}
+              className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                subTab === 'history'
+                  ? 'bg-[#0B2239] text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              {lang === 'am' ? 'የሁኔታ ታሪክ' : 'Status History'}
+            </button>
+          </div>
           {canRequest && (
             <button
               type="button"
@@ -215,6 +243,10 @@ export function RefundsPage({
         </div>
       </div>
 
+      {subTab === 'history' ? (
+        <RefundsHistorySection lang={lang} />
+      ) : (
+        <>
       {error && items.length === 0 && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
           <span>{error}</span>
@@ -486,6 +518,8 @@ export function RefundsPage({
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

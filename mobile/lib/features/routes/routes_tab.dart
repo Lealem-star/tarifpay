@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_strings.dart';
 import '../../core/models/driver_models.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/lekfel_widgets.dart';
+import '../history/driver_history_screen.dart';
 
 class RoutesTab extends StatefulWidget {
   const RoutesTab({super.key, required this.controller});
@@ -355,9 +357,30 @@ class _RoutesTabState extends State<RoutesTab> {
           ),
         ),
         const SizedBox(height: 14),
-        Text(
-          t('Your Routes'),
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              t('Your Routes'),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DriverHistoryScreen(
+                      controller: c,
+                      area: DriverHistoryArea.routes,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.history, size: 18),
+              label: Text(
+                c.language == AppLanguage.am ? 'የታሪፍ ታሪክ' : 'Routes History',
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         for (final r in c.routes)

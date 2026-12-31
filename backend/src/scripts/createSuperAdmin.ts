@@ -2,6 +2,7 @@ import { AdminRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { maskPhone, recordSensitiveAuditLog } from '../services/auditLog.service';
 import { normalizePhone } from '../utils/driverSerializer';
 
 function toCanonicalPhone(raw: string): string {
@@ -145,6 +146,17 @@ async function main() {
       deleteOr.push({ email: parsed.email });
     }
 
+    const toReplace = await tx.adminAccount.findMany({
+      where: { OR: deleteOr },
+      select: {
+        id: true,
+        fullName: true,
+        phone: true,
+        role: true,
+        createdAt: true,
+      },
+    });
+
     const deletedSuper = await tx.adminAccount.deleteMany({
       where: { OR: deleteOr },
     });
@@ -161,14 +173,33 @@ async function main() {
       },
     });
 
-    await tx.auditLog.create({
-      data: {
-        actorType: 'SYSTEM',
-        actorId: created.phone,
-        action: 'SUPER_ADMIN_CREATED_BY_SCRIPT',
-        status: 'SUCCESS',
-        details: `Created SUPER_ADMIN (${created.fullName}); removed ${deletedSuper.count} previous account(s)`,
+    await recordSensitiveAuditLog(tx, {
+      actorType: 'SYSTEM',
+      actorId: maskPhone(created.phone),
+      action: 'SUPER_ADMIN_CREATED_BY_SCRIPT',
+      status: 'SUCCESS',
+      targetType: 'STAFF',
+      targetId: created.id,
+      previousValues:
+        toReplace.length > 0
+          ? {
+              replacedAccounts: toReplace.map((r) => ({
+                id: r.id,
+                fullName: r.fullName,
+                phone: maskPhone(r.phone),
+                role: r.role,
+                startedAt: r.createdAt.toISOString(),
+              })),
+            }
+          : null,
+      newValues: {
+        fullName: created.fullName,
+        phone: created.phone,
+        email: created.email,
+        role: created.role,
+        isActive: created.isActive,
       },
+      details: `Created SUPER_ADMIN (${created.fullName}); removed ${deletedSuper.count} previous account(s)`,
     });
 
     return { removedCount: deletedSuper.count, account: created };

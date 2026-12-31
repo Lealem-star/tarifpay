@@ -600,6 +600,32 @@ class AppController extends ChangeNotifier {
     return DriverEntriesResponse.fromJson(res);
   }
 
+  Future<DriverHistoryResponseModel> fetchSelfHistory({
+    required String basePath,
+    String? filterParam,
+    String? filterValue,
+    String? search,
+    int page = 1,
+    int pageSize = 15,
+  }) async {
+    final params = <String, String>{
+      'page': '$page',
+      'pageSize': '$pageSize',
+    };
+    if (filterParam != null &&
+        filterValue != null &&
+        filterValue.isNotEmpty &&
+        filterValue != 'ALL') {
+      params[filterParam] = filterValue;
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      params['search'] = search.trim();
+    }
+    final qs = Uri(queryParameters: params).query;
+    final res = await _api.get('$basePath?$qs');
+    return DriverHistoryResponseModel.fromJson(res);
+  }
+
   Future<void> resetTrip() async {
     await _runBusy(() async {
       final res = await _api.post('/trips/active/reset');

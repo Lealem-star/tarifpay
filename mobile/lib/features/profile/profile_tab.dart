@@ -5,11 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/l10n/app_strings.dart';
 import '../../core/models/driver_models.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/lekfel_widgets.dart';
+import '../history/driver_history_screen.dart';
 
 class ProfileTab extends StatelessWidget {
   const ProfileTab({super.key, required this.controller});
@@ -783,6 +785,29 @@ class ProfileTab extends StatelessWidget {
             leading: const Icon(Icons.notifications_none, color: AppColors.yellow),
             title: Text(
               t('Notifications'),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => DriverHistoryScreen(
+                    controller: controller,
+                    area: DriverHistoryArea.account,
+                  ),
+                ),
+              );
+            },
+            leading: const Icon(Icons.history, color: AppColors.yellow),
+            title: Text(
+              controller.language == AppLanguage.am
+                  ? 'የመለያ እና የክፍያ ታሪክ'
+                  : 'Account & Payout History',
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             trailing: const Icon(Icons.chevron_right),

@@ -15,6 +15,7 @@ import {
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
 import { CampaignBannersManager } from '../../components/admin/CampaignBannersManager';
+import { CampaignHistorySection } from '../../components/admin/CampaignHistorySection';
 import { EthiopianDatePicker } from '../../components/admin/EthiopianDatePicker';
 import { formatAddisDate } from '../../lib/api';
 import {
@@ -37,7 +38,7 @@ import type {
   StaffPermission,
 } from '../../types';
 
-type SubTab = 'campaigns' | 'banners' | 'entries' | 'draws' | 'reports';
+type SubTab = 'campaigns' | 'banners' | 'entries' | 'draws' | 'reports' | 'history';
 
 export function CampaignsPage({
   lang = 'en',
@@ -360,6 +361,7 @@ export function CampaignsPage({
               ['entries', 'Entries', true],
               ['draws', 'Draws & Winners', canDraw || canApprove],
               ['reports', 'Reports & Audit', canViewReports],
+              ['history', lang === 'am' ? 'ታሪክ' : 'History', canPrepare || canApprove || canViewReports],
             ] as const
           )
             .filter(([, , visible]) => visible)
@@ -1007,6 +1009,14 @@ export function CampaignsPage({
           lang={lang}
           canManage={canPrepare}
           onNotify={notify}
+        />
+      )}
+
+      {/* Subtab 6: Readable Campaign History (Created, Approved, Frozen, Drawn, Winner Verified) */}
+      {subTab === 'history' && (canPrepare || canApprove || canViewReports) && (
+        <CampaignHistorySection
+          campaignId={selectedCampaign?.id}
+          lang={lang}
         />
       )}
 

@@ -389,3 +389,101 @@ class DriverEntriesResponse {
     );
   }
 }
+
+
+class HistoryChangeDiffModel {
+  const HistoryChangeDiffModel({
+    required this.field,
+    required this.labelEn,
+    required this.labelAm,
+    required this.oldValue,
+    required this.newValue,
+  });
+
+  final String field;
+  final String labelEn;
+  final String labelAm;
+  final String oldValue;
+  final String newValue;
+
+  factory HistoryChangeDiffModel.fromJson(Map<String, dynamic> json) {
+    return HistoryChangeDiffModel(
+      field: json['field'] as String? ?? '',
+      labelEn: json['labelEn'] as String? ?? '',
+      labelAm: json['labelAm'] as String? ?? '',
+      oldValue: json['oldValue'] as String? ?? 'Not recorded',
+      newValue: json['newValue'] as String? ?? 'Not recorded',
+    );
+  }
+}
+
+class ReadableHistoryItemModel {
+  const ReadableHistoryItemModel({
+    required this.id,
+    required this.action,
+    required this.actorName,
+    required this.targetName,
+    required this.summaryEn,
+    required this.summaryAm,
+    required this.changes,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String action;
+  final String actorName;
+  final String targetName;
+  final String summaryEn;
+  final String summaryAm;
+  final List<HistoryChangeDiffModel> changes;
+  final DateTime createdAt;
+
+  factory ReadableHistoryItemModel.fromJson(Map<String, dynamic> json) {
+    final rawChanges = json['changes'] as List<dynamic>? ?? const [];
+    return ReadableHistoryItemModel(
+      id: json['id'] as String? ?? '',
+      action: json['action'] as String? ?? '',
+      actorName: json['actorName'] as String? ?? '',
+      targetName: json['targetName'] as String? ?? '',
+      summaryEn: json['summaryEn'] as String? ?? '',
+      summaryAm: json['summaryAm'] as String? ?? '',
+      changes: rawChanges
+          .map((c) => HistoryChangeDiffModel.fromJson(c as Map<String, dynamic>))
+          .toList(),
+      createdAt: DateTime.parse(json['createdAt'] as String),
+    );
+  }
+}
+
+class DriverHistoryResponseModel {
+  const DriverHistoryResponseModel({
+    required this.items,
+    required this.total,
+    required this.page,
+    required this.totalPages,
+    this.summaryRows = const [],
+  });
+
+  final List<ReadableHistoryItemModel> items;
+  final int total;
+  final int page;
+  final int totalPages;
+  final List<Map<String, dynamic>> summaryRows;
+
+  factory DriverHistoryResponseModel.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] as List<dynamic>? ?? const [];
+    final summaryList =
+        (json['withdrawals'] ?? json['routes'] ?? json['lifecycle'])
+                as List<dynamic>? ??
+            const [];
+    return DriverHistoryResponseModel(
+      items: rawItems
+          .map((x) => ReadableHistoryItemModel.fromJson(x as Map<String, dynamic>))
+          .toList(),
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      page: (json['page'] as num?)?.toInt() ?? 1,
+      totalPages: (json['totalPages'] as num?)?.toInt() ?? 1,
+      summaryRows: summaryList.cast<Map<String, dynamic>>(),
+    );
+  }
+}

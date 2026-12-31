@@ -15,20 +15,28 @@ import type {
   AdminRefundRequestItem,
   AdminTransactionItem,
   AdminUser,
+  CampaignsHistoryResponse,
   CommissionConfig,
   CommissionHistoryItem,
   DriverDetailResponse,
   DriverLookupResponse,
+  DriversHistoryResponse,
   DriversSummaryStats,
   DriverSummary,
+  MoneySettingsHistoryResponse,
   OverviewResponse,
   PassengerEntriesResponse,
   PassengerMeResponse,
   PassengerProfile,
   PublicBannerItem,
+  RefundsHistoryResponse,
+  RoutesHistoryResponse,
+  StaffHistoryResponse,
   SystemSettingsConfig,
+  SystemSettingsHistoryResponse,
   SystemSettingsStatus,
   TransactionCommissionSummary,
+  WithdrawalsHistoryResponse,
 } from '../../types';
 
 export interface ScopedQueryArgs {
@@ -144,8 +152,17 @@ export const TARIFPAY_TAG_TYPES = [
   'CommissionConfig',
   'SystemSettings',
   'AuditLog',
+  'StaffHistory',
+  'MoneySettingsHistory',
+  'SystemSettingsHistory',
+  'DriversHistory',
+  'RoutesHistory',
+  'CampaignsHistory',
+  'WithdrawalsHistory',
+  'RefundsHistory',
   'PassengerMe',
   'PassengerEntries',
+  'PassengerRefundHistory',
   'DriverLookup',
 ] as const;
 
@@ -192,6 +209,30 @@ export const tarifpayApi = createApi({
         scope: 'passenger',
       }),
       providesTags: ['PassengerEntries'],
+    }),
+
+    getPassengerRefundHistory: builder.query<
+      RefundsHistoryResponse,
+      {
+        status?: string;
+        search?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({ status, search, page = 1, pageSize = 15 }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (status && status !== 'ALL') qs.set('status', status);
+        if (search?.trim()) qs.set('search', search.trim());
+        return {
+          url: `/passenger/refund-history?${qs.toString()}`,
+          scope: 'passenger',
+        };
+      },
+      providesTags: ['PassengerRefundHistory'],
     }),
 
     lookupDriver: builder.query<DriverLookupResponse, string>({
@@ -303,7 +344,54 @@ export const tarifpayApi = createApi({
         method: 'PATCH',
         body,
       }),
-      invalidatesTags: ['Transaction', 'AdminOverview', 'Driver', 'DriverDetail'],
+      invalidatesTags: [
+        'Transaction',
+        'WithdrawalsHistory',
+        'AdminOverview',
+        'Driver',
+        'DriverDetail',
+      ],
+    }),
+
+    getWithdrawalsHistory: builder.query<
+      WithdrawalsHistoryResponse,
+      {
+        driverId?: string;
+        status?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({
+        driverId,
+        status,
+        search,
+        person,
+        from,
+        to,
+        page = 1,
+        pageSize = 15,
+      }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (driverId) qs.set('driverId', driverId);
+        if (status && status !== 'ALL') qs.set('status', status);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return {
+          url: `/admin/history/withdrawals?${qs.toString()}`,
+          scope: 'admin',
+        };
+      },
+      providesTags: ['WithdrawalsHistory'],
     }),
 
     getAdminRefundRequests: builder.query<
@@ -317,6 +405,47 @@ export const tarifpayApi = createApi({
       providesTags: ['Refund'],
     }),
 
+    getRefundsHistory: builder.query<
+      RefundsHistoryResponse,
+      {
+        refundId?: string;
+        status?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({
+        refundId,
+        status,
+        search,
+        person,
+        from,
+        to,
+        page = 1,
+        pageSize = 15,
+      }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (refundId) qs.set('refundId', refundId);
+        if (status && status !== 'ALL') qs.set('status', status);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return {
+          url: `/admin/history/refunds?${qs.toString()}`,
+          scope: 'admin',
+        };
+      },
+      providesTags: ['RefundsHistory'],
+    }),
+
     createRefundRequest: builder.mutation<
       unknown,
       { merchOrderId: string; seatNumbers?: number[]; reason: string }
@@ -327,7 +456,7 @@ export const tarifpayApi = createApi({
         method: 'POST',
         body,
       }),
-      invalidatesTags: ['Refund', 'AdminOverview'],
+      invalidatesTags: ['Refund', 'RefundsHistory', 'AdminOverview'],
     }),
 
     approveRefundRequest: builder.mutation<
@@ -342,6 +471,7 @@ export const tarifpayApi = createApi({
       }),
       invalidatesTags: [
         'Refund',
+        'RefundsHistory',
         'AdminOverview',
         'Transaction',
         'Campaign',
@@ -359,7 +489,7 @@ export const tarifpayApi = createApi({
         method: 'PATCH',
         body: { reviewNote },
       }),
-      invalidatesTags: ['Refund', 'AdminOverview'],
+      invalidatesTags: ['Refund', 'RefundsHistory', 'AdminOverview'],
     }),
 
     completeRefundRequest: builder.mutation<
@@ -372,7 +502,7 @@ export const tarifpayApi = createApi({
         method: 'PATCH',
         body: { transferReference },
       }),
-      invalidatesTags: ['Refund', 'AdminOverview'],
+      invalidatesTags: ['Refund', 'RefundsHistory', 'AdminOverview'],
     }),
 
     getAdminDrivers: builder.query<
@@ -406,6 +536,91 @@ export const tarifpayApi = createApi({
       ],
     }),
 
+    getDriversHistory: builder.query<
+      DriversHistoryResponse,
+      {
+        driverId?: string;
+        eventType?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({
+        driverId,
+        eventType,
+        search,
+        person,
+        from,
+        to,
+        page = 1,
+        pageSize = 15,
+      }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (driverId) qs.set('driverId', driverId);
+        if (eventType && eventType !== 'ALL') qs.set('eventType', eventType);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return { url: `/admin/history/drivers?${qs.toString()}`, scope: 'admin' };
+      },
+      providesTags: (_res, _err, { driverId }) => [
+        'DriversHistory',
+        ...(driverId ? [{ type: 'DriverDetail' as const, id: driverId }] : []),
+      ],
+    }),
+
+    getRoutesHistory: builder.query<
+      RoutesHistoryResponse,
+      {
+        driverId?: string;
+        routeId?: string;
+        eventType?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({
+        driverId,
+        routeId,
+        eventType,
+        search,
+        person,
+        from,
+        to,
+        page = 1,
+        pageSize = 15,
+      }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (driverId) qs.set('driverId', driverId);
+        if (routeId) qs.set('routeId', routeId);
+        if (eventType && eventType !== 'ALL') qs.set('eventType', eventType);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return { url: `/admin/history/routes?${qs.toString()}`, scope: 'admin' };
+      },
+      providesTags: (_res, _err, { driverId }) => [
+        'RoutesHistory',
+        ...(driverId ? [{ type: 'DriverDetail' as const, id: driverId }] : []),
+      ],
+    }),
+
     patchAdminDriver: builder.mutation<
       { driver: DriverDetailResponse['driver'] },
       { driverId: string; body: Record<string, unknown> }
@@ -418,6 +633,7 @@ export const tarifpayApi = createApi({
       }),
       invalidatesTags: (_res, _err, { driverId }) => [
         'Driver',
+        'DriversHistory',
         { type: 'DriverDetail', id: driverId },
         'AdminOverview',
       ],
@@ -435,6 +651,7 @@ export const tarifpayApi = createApi({
       }),
       invalidatesTags: (_res, _err, { driverId }) => [
         'Driver',
+        'DriversHistory',
         { type: 'DriverDetail', id: driverId },
         'AdminOverview',
       ],
@@ -489,7 +706,34 @@ export const tarifpayApi = createApi({
         method: id ? 'PATCH' : 'POST',
         body,
       }),
-      invalidatesTags: ['Staff', 'AdminOverview'],
+      invalidatesTags: ['Staff', 'StaffHistory', 'AdminOverview'],
+    }),
+
+    getStaffHistory: builder.query<
+      StaffHistoryResponse,
+      {
+        role?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({ role, search, person, from, to, page = 1, pageSize = 15 }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (role && role !== 'ALL') qs.set('role', role);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return { url: `/admin/history/staff?${qs.toString()}`, scope: 'admin' };
+      },
+      providesTags: ['StaffHistory'],
     }),
 
     getCommissionConfig: builder.query<
@@ -498,6 +742,34 @@ export const tarifpayApi = createApi({
     >({
       query: () => ({ url: '/admin/commission-config', scope: 'admin' }),
       providesTags: ['CommissionConfig'],
+    }),
+
+    getMoneySettingsHistory: builder.query<
+      MoneySettingsHistoryResponse,
+      {
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({ search, person, from, to, page = 1, pageSize = 15 }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return {
+          url: `/admin/history/money-settings?${qs.toString()}`,
+          scope: 'admin',
+        };
+      },
+      providesTags: ['MoneySettingsHistory'],
     }),
 
     updateCommissionConfig: builder.mutation<
@@ -510,7 +782,12 @@ export const tarifpayApi = createApi({
         method: 'PATCH',
         body,
       }),
-      invalidatesTags: ['CommissionConfig', 'AdminOverview', 'Transaction'],
+      invalidatesTags: [
+        'CommissionConfig',
+        'MoneySettingsHistory',
+        'AdminOverview',
+        'Transaction',
+      ],
     }),
 
     getSystemSettings: builder.query<
@@ -519,6 +796,36 @@ export const tarifpayApi = createApi({
     >({
       query: () => ({ url: '/admin/system-settings', scope: 'admin' }),
       providesTags: ['SystemSettings'],
+    }),
+
+    getSystemSettingsHistory: builder.query<
+      SystemSettingsHistoryResponse,
+      {
+        category?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({ category, search, person, from, to, page = 1, pageSize = 15 }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (category && category !== 'ALL') qs.set('category', category);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return {
+          url: `/admin/history/system-settings?${qs.toString()}`,
+          scope: 'admin',
+        };
+      },
+      providesTags: ['SystemSettingsHistory'],
     }),
 
     updateSystemSettings: builder.mutation<
@@ -531,7 +838,7 @@ export const tarifpayApi = createApi({
         method: 'PATCH',
         body,
       }),
-      invalidatesTags: ['SystemSettings'],
+      invalidatesTags: ['SystemSettings', 'SystemSettingsHistory', 'AdminOverview'],
     }),
 
     testAddisPayConnection: builder.mutation<
@@ -597,6 +904,47 @@ export const tarifpayApi = createApi({
       providesTags: ['Campaign'],
     }),
 
+    getCampaignsHistory: builder.query<
+      CampaignsHistoryResponse,
+      {
+        campaignId?: string;
+        eventType?: string;
+        search?: string;
+        person?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        pageSize?: number;
+      }
+    >({
+      query: ({
+        campaignId,
+        eventType,
+        search,
+        person,
+        from,
+        to,
+        page = 1,
+        pageSize = 15,
+      }) => {
+        const qs = new URLSearchParams({
+          page: String(page),
+          pageSize: String(pageSize),
+        });
+        if (campaignId && campaignId !== 'ALL') qs.set('campaignId', campaignId);
+        if (eventType && eventType !== 'ALL') qs.set('eventType', eventType);
+        if (search?.trim()) qs.set('search', search.trim());
+        if (person && person !== 'ALL') qs.set('person', person);
+        if (from) qs.set('from', from);
+        if (to) qs.set('to', to);
+        return {
+          url: `/admin/history/campaigns?${qs.toString()}`,
+          scope: 'admin',
+        };
+      },
+      providesTags: ['CampaignsHistory'],
+    }),
+
     getAdminCampaignEntries: builder.query<
       { entries: AdminCampaignEntryItem[]; pagination: { totalPages: number } },
       {
@@ -645,7 +993,13 @@ export const tarifpayApi = createApi({
         method: id ? 'PATCH' : 'POST',
         body,
       }),
-      invalidatesTags: ['Campaign', 'CampaignReport', 'AdminOverview', 'PublicCampaign'],
+      invalidatesTags: [
+        'Campaign',
+        'CampaignReport',
+        'CampaignsHistory',
+        'AdminOverview',
+        'PublicCampaign',
+      ],
     }),
 
     runCampaignAction: builder.mutation<
@@ -662,6 +1016,7 @@ export const tarifpayApi = createApi({
         'Campaign',
         'CampaignEntries',
         'CampaignReport',
+        'CampaignsHistory',
         'AdminOverview',
         'PublicCampaign',
       ],
@@ -707,7 +1062,7 @@ export const tarifpayApi = createApi({
         method: 'POST',
         body,
       }),
-      invalidatesTags: ['Campaign', 'AdminOverview', 'PublicCampaign'],
+      invalidatesTags: ['Campaign', 'CampaignsHistory', 'AdminOverview', 'PublicCampaign'],
     }),
   }),
 });
@@ -719,6 +1074,7 @@ export const {
   useLazyGetPassengerMeQuery,
   useUpdatePassengerMeMutation,
   useGetPassengerEntriesQuery,
+  useGetPassengerRefundHistoryQuery,
   useLookupDriverQuery,
   useLazyLookupDriverQuery,
   useRequestPassengerOtpMutation,
@@ -729,14 +1085,18 @@ export const {
   useGetAdminOverviewQuery,
   useLazyGetAdminOverviewQuery,
   useGetAdminTransactionsQuery,
+  useGetWithdrawalsHistoryQuery,
   useUpdateTransactionStatusMutation,
   useGetAdminRefundRequestsQuery,
+  useGetRefundsHistoryQuery,
   useCreateRefundRequestMutation,
   useApproveRefundRequestMutation,
   useRejectRefundRequestMutation,
   useCompleteRefundRequestMutation,
   useGetAdminDriversQuery,
   useGetAdminDriverDetailQuery,
+  useGetDriversHistoryQuery,
+  useGetRoutesHistoryQuery,
   usePatchAdminDriverMutation,
   usePatchAdminDriverStatusMutation,
   useFinishAdminTripMutation,
@@ -745,15 +1105,19 @@ export const {
   useGetAdminPassengerDetailQuery,
   useLazyGetAdminPassengerDetailQuery,
   useSaveAdminStaffMutation,
+  useGetStaffHistoryQuery,
+  useGetMoneySettingsHistoryQuery,
   useGetCommissionConfigQuery,
   useUpdateCommissionConfigMutation,
   useGetSystemSettingsQuery,
+  useGetSystemSettingsHistoryQuery,
   useUpdateSystemSettingsMutation,
   useTestAddisPayConnectionMutation,
   useTestGeezSmsBalanceMutation,
   useGetAdminAuditLogsQuery,
   useGetAdminCampaignOverviewQuery,
   useGetAdminCampaignsQuery,
+  useGetCampaignsHistoryQuery,
   useGetAdminCampaignEntriesQuery,
   useGetAdminCampaignReportQuery,
   useSaveAdminCampaignMutation,

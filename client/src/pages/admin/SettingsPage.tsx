@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  History,
   Info,
   Languages,
   Percent,
@@ -12,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
+import { MoneySettingsHistorySection } from '../../components/admin/MoneySettingsHistorySection';
 import {
   formatAddisDate,
   formatEtb,
@@ -25,7 +25,6 @@ import {
 import type {
   AdminUser,
   CommissionConfig,
-  CommissionHistoryItem,
   Lang,
   StaffPermission,
 } from '../../types';
@@ -89,7 +88,6 @@ export function SettingsPage({
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [commissionConfig, setCommissionConfig] =
     useState<CommissionConfig | null>(null);
-  const [history, setHistory] = useState<CommissionHistoryItem[]>([]);
 
   // Form fields synced with backend CommissionConfig
   const [commissionPercent, setCommissionPercent] = useState('0.00');
@@ -112,7 +110,6 @@ export function SettingsPage({
     data: commissionData,
     isFetching: loadingConfig,
     error: configQueryError,
-    refetch: loadSettings,
   } = useGetCommissionConfigQuery(undefined, { skip: !canManageSettings });
 
   const [updateCommissionMut, { isLoading: saving }] =
@@ -136,7 +133,6 @@ export function SettingsPage({
         if (!prev) applyConfigToForm(commissionData.config);
         return commissionData.config;
       });
-      setHistory(commissionData.history ?? []);
     }
   }, [commissionData, applyConfigToForm]);
 
@@ -259,7 +255,6 @@ export function SettingsPage({
         ...(changeReason.trim() ? { reason: changeReason.trim() } : {}),
       }).unwrap();
       setCommissionConfig(res.config);
-      if (res.history) setHistory(res.history);
       applyConfigToForm(res.config);
       setChangeReason('');
       toast.success('Financial configuration saved to database.');
@@ -1034,83 +1029,7 @@ export function SettingsPage({
 
       {/* TAB 5: CONFIGURATION HISTORY */}
       {activeTab === 'history' && canManageSettings && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
-                <History className="h-4.5 w-4.5 text-[#d99100]" />
-                <span>Configuration History</span>
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Persisted database audit trail of financial settings updates.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[#e9fbf3] px-2.5 py-1 text-[11px] font-bold text-[#07865d]">
-                Audit trail
-              </span>
-              <button
-                type="button"
-                onClick={() => void loadSettings()}
-                disabled={loadingConfig}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${loadingConfig ? 'animate-spin' : ''}`}
-                />
-                Refresh
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-left text-xs">
-              <thead className="border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
-                <tr>
-                  <th className="px-3 py-3">Updated at</th>
-                  <th className="px-3 py-3">Configuration</th>
-                  <th className="px-3 py-3">Change Details</th>
-                  <th className="px-3 py-3">Changed by</th>
-                  <th className="px-3 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {history.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="px-4 py-8 text-center text-slate-500"
-                    >
-                      No commission or withdrawal policy updates recorded yet.
-                    </td>
-                  </tr>
-                ) : (
-                  history.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-3 whitespace-nowrap text-slate-700">
-                        {formatAddisDate(item.createdAt, lang)}
-                      </td>
-                      <td className="px-3 py-3 font-semibold text-slate-900">
-                        Commission &amp; Withdrawals
-                      </td>
-                      <td className="px-3 py-3 font-mono text-[11px] text-slate-600">
-                        {item.details ?? '—'}
-                      </td>
-                      <td className="px-3 py-3 font-mono text-slate-700">
-                        {item.actorId ?? 'Finance Officer'}
-                      </td>
-                      <td className="px-3 py-3">
-                        <span className="rounded-full bg-[#e9fbf3] px-2.5 py-0.5 text-[11px] font-bold text-[#07865d]">
-                          {item.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <MoneySettingsHistorySection lang={lang} />
       )}
 
       {/* Sticky Bottom Action Bar */}

@@ -6,9 +6,11 @@ import {
   Car,
   ClipboardCheck,
   FileText,
+  History,
   Plus,
   RefreshCw,
   RotateCcw,
+  Server,
   ShieldCheck,
   Trophy,
   Users,
@@ -18,6 +20,14 @@ import {
 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
+import { CampaignHistorySection } from '../../components/admin/CampaignHistorySection';
+import { DriverHistorySection } from '../../components/admin/DriverHistorySection';
+import { MoneySettingsHistorySection } from '../../components/admin/MoneySettingsHistorySection';
+import { RefundsHistorySection } from '../../components/admin/RefundsHistorySection';
+import { RouteHistorySection } from '../../components/admin/RouteHistorySection';
+import { StaffHistorySection } from '../../components/admin/StaffHistorySection';
+import { SystemSettingsHistorySection } from '../../components/admin/SystemSettingsHistorySection';
+import { WithdrawalsHistorySection } from '../../components/admin/WithdrawalsHistorySection';
 import type { AdminPage } from '../../components/admin/Sidebar';
 import { formatAddisDate, formatEtb } from '../../lib/api';
 import {
@@ -45,7 +55,7 @@ const WORKSPACE_INFO: Record<
   SUPER_ADMIN: {
     title: 'System Administration Dashboard',
     subtitle:
-      'Staff access & audit logs — with live Finance, Operations & Campaign summary reports',
+      'Staff governance, audit trails, system health & integrations — with compact platform summaries',
     badgeClass: 'bg-amber-100 text-amber-900',
     badgeText: 'System Admin',
   },
@@ -59,17 +69,24 @@ const WORKSPACE_INFO: Record<
   FINANCE: {
     title: 'Finance & Settlement Dashboard',
     subtitle:
-      'Transactions, withdrawals & refund settlement — with Fleet, Campaign & Audit summary reports',
+      'Withdrawals, refunds, commission controls & financial ledger — with Fleet, Campaign & Audit reports',
     badgeClass: 'bg-emerald-100 text-emerald-900',
     badgeText: 'Finance Officer',
   },
   OPERATIONS: {
     title: 'Fleet & Operations Dashboard',
     subtitle:
-      'Driver verification, campaigns & passengers — with refund request intake & status report',
+      'Driver verification queue, live trips, campaigns & passengers — with refund request intake',
     badgeClass: 'bg-sky-100 text-sky-900',
     badgeText: 'Operational Officer',
   },
+};
+
+const ROLE_NAMES: Record<StaffRole, string> = {
+  SUPER_ADMIN: 'System Admin',
+  CEO: 'CEO',
+  OPERATIONS: 'Operational Officer',
+  FINANCE: 'Finance Officer',
 };
 
 export function OverviewPage({
@@ -111,7 +128,7 @@ export function OverviewPage({
   const [refundSeatsText, setRefundSeatsText] = useState('');
   const [refundReason, setRefundReason] = useState('');
 
-  // CEO / System Admin quick campaign approval modal
+  // CEO quick legal campaign approval modal
   const [approveCampaign, setApproveCampaign] = useState<{
     id: string;
     name: string;
@@ -122,15 +139,25 @@ export function OverviewPage({
   const [approvalNotes, setApprovalNotes] = useState('');
   const [legalConfirmed, setLegalConfirmed] = useState(false);
   const [activateNow, setActivateNow] = useState(true);
+  const [staffHistoryOpen, setStaffHistoryOpen] = useState(false);
+  const [moneyHistoryOpen, setMoneyHistoryOpen] = useState(false);
+  const [systemHistoryOpen, setSystemHistoryOpen] = useState(false);
+  const [driversHistoryOpen, setDriversHistoryOpen] = useState(false);
+  const [routesHistoryOpen, setRoutesHistoryOpen] = useState(false);
+  const [campaignsHistoryOpen, setCampaignsHistoryOpen] = useState(false);
+  const [withdrawalsHistoryOpen, setWithdrawalsHistoryOpen] = useState(false);
+  const [refundsHistoryOpen, setRefundsHistoryOpen] = useState(false);
 
-  const canViewFinance =
-    permissions.includes('FINANCIAL_SUMMARY_VIEW') ||
-    adminRole === 'SUPER_ADMIN' ||
-    adminRole === 'CEO' ||
-    adminRole === 'FINANCE';
-  const canApproveCampaigns = permissions.includes('CAMPAIGNS_APPROVE');
-  const canApproveRefunds = permissions.includes('REFUNDS_APPROVE');
-  const canRequestRefunds = permissions.includes('REFUNDS_REQUEST');
+  const isFinanceOrCeo = adminRole === 'FINANCE' || adminRole === 'CEO';
+  const showRevenueMetric =
+    isFinanceOrCeo && permissions.includes('FINANCIAL_SUMMARY_VIEW');
+  const canApproveCampaigns =
+    adminRole === 'CEO' && permissions.includes('CAMPAIGNS_APPROVE');
+  const canApproveRefunds =
+    (adminRole === 'CEO' || adminRole === 'FINANCE') &&
+    permissions.includes('REFUNDS_APPROVE');
+  const canRequestRefunds =
+    adminRole === 'OPERATIONS' && permissions.includes('REFUNDS_REQUEST');
 
   async function submitQuickRefund(e: FormEvent) {
     e.preventDefault();
@@ -196,7 +223,7 @@ export function OverviewPage({
   async function handleQuickApproveRefund(id: string, orderRef: string) {
     const note = window.prompt(
       `Approve refund request for ${orderRef}? Optional review note:`,
-      'Approved via executive dashboard',
+      'Approved via dashboard',
     );
     if (note === null) return;
     setActionBusy(true);
@@ -246,14 +273,16 @@ export function OverviewPage({
   const workspace = WORKSPACE_INFO[adminRole] ?? WORKSPACE_INFO.SUPER_ADMIN;
   const maxDayMetric =
     data?.dailyRevenue.reduce(
-      (m, d) => Math.max(m, canViewFinance ? d.amount : d.count),
+      (m, d) => Math.max(m, showRevenueMetric ? d.amount : d.count),
       0,
     ) || 1;
 
   const fleet = data?.reports?.fleet;
+  const finance = data?.reports?.finance;
   const campaigns = data?.reports?.campaigns;
   const refunds = data?.reports?.refunds;
   const governance = data?.reports?.governance;
+  const system = data?.reports?.system;
 
   return (
     <div className="space-y-6">
@@ -289,45 +318,104 @@ export function OverviewPage({
 
       {data && (
         <>
-          {canViewFinance && data.stats.commissionConfigured === false && (
-            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>
-                Platform commission agreement is not configured yet. Live AddisPay checkouts remain blocked until Finance Officer configures the commission rate in Settings.
+          {/* Alerts scoped strictly to the responsible roles */}
+          {isFinanceOrCeo && data.stats.commissionConfigured === false && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+              <span className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  Platform commission rate is not configured yet. Live AddisPay checkouts remain blocked until Finance Officer saves the rate in Settings.
+                </span>
               </span>
+              {adminRole === 'FINANCE' && onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('settings')}
+                  className="rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-800"
+                >
+                  Configure Commission
+                </button>
+              )}
             </div>
           )}
 
-          {/* Top KPIs tailored to each role */}
+          {adminRole === 'SUPER_ADMIN' && system?.maintenanceMode && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+              <span className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  Maintenance Mode is currently enabled. Public/passenger operations are paused until disabled in System Settings.
+                </span>
+              </span>
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('settings')}
+                  className="rounded-lg bg-[#0B2239] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+                >
+                  Open System Settings
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Priority Executive Approvals Strip for CEO */}
+          {adminRole === 'CEO' &&
+            ((data.stats.pendingCampaignApprovals ?? 0) > 0 ||
+              (refunds?.pendingCount ?? 0) > 0) && (
+              <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ClipboardCheck className="h-4 w-4 text-purple-700" />
+                    <span className="text-xs font-extrabold tracking-wide text-purple-950 uppercase">
+                      Action Required — Executive Sign-Offs
+                    </span>
+                  </div>
+                  <span className="text-xs font-semibold text-purple-800">
+                    {data.stats.pendingCampaignApprovals ?? 0} campaign(s) ·{' '}
+                    {refunds?.pendingCount ?? 0} refund request(s)
+                  </span>
+                </div>
+              </div>
+            )}
+
+          {/* Top 4 Role-Specific KPI Cards */}
           {adminRole === 'OPERATIONS' ? (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <KpiCard
                 icon={Users}
-                label="Drivers Queue"
-                value={String(data.stats.totalDrivers)}
-                sub={`${data.stats.verifiedDrivers} verified · ${data.stats.pendingDrivers ?? 0} pending · ${data.stats.suspendedDrivers ?? 0} suspended`}
-                accent="bg-sky-100 text-sky-800"
+                label="Pending Verifications"
+                value={String(data.stats.pendingDrivers ?? 0)}
+                sub={`${data.stats.verifiedDrivers} verified · ${data.stats.suspendedDrivers ?? 0} suspended`}
+                accent={
+                  (data.stats.pendingDrivers ?? 0) > 0
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-sky-100 text-sky-800'
+                }
+                onClick={onNavigateTab ? () => onNavigateTab('drivers') : undefined}
               />
               <KpiCard
                 icon={Car}
-                label="Active & Total Trips"
+                label="Live Trips & Routes"
                 value={String(data.stats.activeTrips)}
                 sub={`${data.stats.totalTrips} total trips · ${data.stats.totalRoutes} routes`}
                 accent="bg-emerald-100 text-emerald-700"
               />
               <KpiCard
                 icon={Trophy}
-                label="Campaigns"
+                label="Campaigns & Banners"
                 value={`${campaigns?.activeCount ?? 0} Active`}
-                sub={`${campaigns?.draftCount ?? 0} draft · ${campaigns?.pendingApprovalCount ?? 0} awaiting approval`}
+                sub={`${campaigns?.draftCount ?? 0} draft · ${campaigns?.pendingApprovalCount ?? 0} awaiting · ${campaigns?.activeBannersCount ?? 0} banners`}
                 accent="bg-amber-100 text-amber-800"
+                onClick={onNavigateTab ? () => onNavigateTab('campaigns') : undefined}
               />
               <KpiCard
                 icon={ClipboardCheck}
-                label="Passengers & Refunds"
+                label="Registered Passengers"
                 value={String(data.stats.totalPassengers ?? 0)}
-                sub={`${refunds?.pendingCount ?? 0} pending refund requests`}
+                sub={`${campaigns?.totalValidEntries ?? 0} valid lottery entries`}
                 accent="bg-purple-100 text-purple-700"
+                onClick={onNavigateTab ? () => onNavigateTab('users') : undefined}
               />
             </div>
           ) : adminRole === 'FINANCE' ? (
@@ -338,20 +426,23 @@ export function OverviewPage({
                 value={String(data.stats.pendingWithdrawals ?? 0)}
                 sub={`${formatEtb(data.stats.pendingWithdrawalAmount ?? 0)} Birr awaiting payout`}
                 accent="bg-amber-100 text-amber-800"
+                onClick={onNavigateTab ? () => onNavigateTab('withdrawals') : undefined}
               />
               <KpiCard
                 icon={RotateCcw}
-                label="Refund Queue"
+                label="Refund Settlement Queue"
                 value={String(data.stats.pendingRefundRequests ?? 0)}
-                sub={`${refunds?.pendingCount ?? 0} awaiting approval · ${refunds?.approvedCount ?? 0} awaiting manual ref`}
+                sub={`${refunds?.pendingCount ?? 0} awaiting approval · ${refunds?.approvedCount ?? 0} awaiting transfer ref`}
                 accent="bg-rose-100 text-rose-700"
+                onClick={onNavigateTab ? () => onNavigateTab('refunds') : undefined}
               />
               <KpiCard
                 icon={Wallet}
-                label="Gross Fares & Commission"
+                label="Gross Fares & Fee"
                 value={`${formatEtb(data.stats.grossVolume ?? 0)} Birr`}
-                sub={`AP ${formatEtb(data.stats.addispayShareTotal ?? 0)} · TP ${formatEtb(data.stats.tarifpayShareTotal ?? 0)} Birr`}
+                sub={`Driver Net ${formatEtb(data.stats.driverNetVolume ?? 0)} · TarifPay ${formatEtb(data.stats.totalCommission ?? 0)} Birr`}
                 accent="bg-emerald-100 text-emerald-700"
+                onClick={onNavigateTab ? () => onNavigateTab('transactions') : undefined}
               />
               <KpiCard
                 icon={ShieldCheck}
@@ -377,14 +468,14 @@ export function OverviewPage({
                 icon={Banknote}
                 label="Gross Fare Revenue"
                 value={`${formatEtb(data.stats.grossVolume ?? 0)} Birr`}
-                sub={`TarifPay ${formatEtb(data.stats.tarifpayShareTotal ?? 0)} · AddisPay ${formatEtb(data.stats.addispayShareTotal ?? 0)}`}
+                sub={`Driver Net ${formatEtb(data.stats.driverNetVolume ?? 0)} · TarifPay ${formatEtb(data.stats.totalCommission ?? 0)} Birr`}
                 accent="bg-emerald-100 text-emerald-700"
               />
               <KpiCard
                 icon={Car}
                 label="Fleet & Live Trips"
                 value={`${data.stats.verifiedDrivers} / ${data.stats.totalDrivers}`}
-                sub={`${data.stats.activeTrips} live trips · ${data.stats.totalTrips} total`}
+                sub={`${data.stats.activeTrips} live trips · ${data.stats.pendingDrivers ?? 0} pending review`}
                 accent="bg-sky-100 text-sky-700"
               />
               <KpiCard
@@ -399,49 +490,62 @@ export function OverviewPage({
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <KpiCard
                 icon={ShieldCheck}
-                label="Staff & Governance"
-                value={`${governance?.activeStaffCount ?? 1} / ${governance?.totalStaffCount ?? 1}`}
-                sub="Active TarifPay staff accounts"
+                label="Staff Accounts"
+                value={`${governance?.activeStaffCount ?? data.stats.activeStaffCount ?? 1} / ${governance?.totalStaffCount ?? data.stats.activeStaffCount ?? 1}`}
+                sub="Active staff members with portal access"
                 accent="bg-amber-100 text-amber-800"
+                onClick={onNavigateTab ? () => onNavigateTab('users') : undefined}
               />
               <KpiCard
-                icon={Banknote}
-                label="Finance Summary"
-                value={`${formatEtb(data.stats.grossVolume ?? 0)} Birr`}
-                sub={`Comm ${formatEtb(data.stats.totalCommission ?? 0)} · ${data.stats.pendingWithdrawals ?? 0} payouts open`}
-                accent="bg-emerald-100 text-emerald-700"
+                icon={FileText}
+                label="Audit Events (24h)"
+                value={String(data.stats.auditEvents24h ?? governance?.auditEvents24h ?? 0)}
+                sub={`${data.stats.auditFailures24h ?? governance?.auditFailures24h ?? 0} failed or warning events`}
+                accent={
+                  (data.stats.auditFailures24h ?? 0) > 0
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-sky-100 text-sky-700'
+                }
+                onClick={onNavigateTab ? () => onNavigateTab('audit-logs') : undefined}
               />
               <KpiCard
-                icon={Users}
-                label="Fleet Summary"
-                value={`${data.stats.verifiedDrivers} / ${data.stats.totalDrivers}`}
-                sub={`${data.stats.activeTrips} live trips · ${data.stats.totalRoutes} routes`}
-                accent="bg-sky-100 text-sky-700"
+                icon={Server}
+                label="System Status"
+                value={system?.maintenanceMode ? 'Maintenance' : 'Operational'}
+                sub={`DB ${system?.dbHealthy === false ? 'Degraded' : 'Healthy'} · MFA ${system?.requireMfaForStaff ? 'Required' : 'Optional'}`}
+                accent={
+                  system?.maintenanceMode || system?.dbHealthy === false
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-emerald-100 text-emerald-700'
+                }
+                onClick={onNavigateTab ? () => onNavigateTab('settings') : undefined}
               />
               <KpiCard
-                icon={Trophy}
-                label="Campaign Summary"
-                value={`${campaigns?.activeCount ?? 0} Active`}
-                sub={`${campaigns?.totalValidEntries ?? 0} valid entries · ${campaigns?.pendingApprovalCount ?? 0} pending`}
+                icon={Activity}
+                label="Platform Activity"
+                value={`${data.stats.activeTrips} Live`}
+                sub={`${data.stats.verifiedDrivers} verified drivers · ${data.stats.totalPassengers ?? 0} passengers`}
                 accent="bg-purple-100 text-purple-700"
               />
             </div>
           )}
 
-          {/* Primary Chart + Recent Activity */}
+          {/* Primary Chart + Role-Focused Secondary Panel */}
           <div className="grid gap-6 lg:grid-cols-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-3">
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    {canViewFinance
+                    {showRevenueMetric
                       ? '7-Day Fare Revenue (ETB)'
-                      : '7-Day Completed Fares (Count)'}
+                      : adminRole === 'SUPER_ADMIN'
+                        ? '7-Day Platform Activity (Completed Rides)'
+                        : '7-Day Completed Fares (Count)'}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {canViewFinance
-                      ? 'Daily fare collections'
-                      : 'Daily paid passenger seats'}
+                    {showRevenueMetric
+                      ? 'Daily gross fare collections (Base Fare + Commission)'
+                      : 'Daily paid passenger seats across active fleet'}
                   </p>
                 </div>
                 <Activity className="h-5 w-5 text-[#FDB82B]" />
@@ -449,7 +553,7 @@ export function OverviewPage({
 
               <div className="flex h-52 items-end gap-3 pt-4">
                 {data.dailyRevenue.map((d) => {
-                  const metricValue = canViewFinance ? d.amount : d.count;
+                  const metricValue = showRevenueMetric ? d.amount : d.count;
                   const heightPct = Math.max(
                     6,
                     Math.round((metricValue / maxDayMetric) * 100),
@@ -460,7 +564,7 @@ export function OverviewPage({
                       className="flex flex-1 flex-col items-center gap-2"
                     >
                       <div className="text-[11px] font-bold text-slate-600">
-                        {canViewFinance
+                        {showRevenueMetric
                           ? d.amount > 0
                             ? formatEtb(d.amount)
                             : '0'
@@ -470,10 +574,11 @@ export function OverviewPage({
                         <div
                           className="w-full rounded-lg bg-[#FDB82B] transition-all"
                           style={{ height: `${heightPct}%` }}
-                          title={`${formatEthiopianDateYmd(d.date, lang)}: ${canViewFinance
-                            ? `${formatEtb(d.amount)} Birr (${d.count} fares)`
-                            : `${d.count} paid fares`
-                            }`}
+                          title={`${formatEthiopianDateYmd(d.date, lang)}: ${
+                            showRevenueMetric
+                              ? `${formatEtb(d.amount)} Birr (${d.count} fares)`
+                              : `${d.count} paid fares`
+                          }`}
                         />
                       </div>
                       <div className="text-[11px] font-medium text-slate-500">
@@ -485,65 +590,408 @@ export function OverviewPage({
               </div>
             </div>
 
+            {/* Right 2 Columns: Tailored to Each Role */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-900">
-                  {canViewFinance ? 'Recent Transactions' : 'Recent Fleet Fares'}
-                </h2>
-                {adminRole === 'FINANCE' && onNavigateTab && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('transactions')}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
-                  >
-                    Open Ledger <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-              {data.recentTransactions.length === 0 ? (
-                <div className="py-12 text-center text-sm text-slate-500">
-                  No activity yet
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {data.recentTransactions.slice(0, 6).map((tx) => (
-                    <div
-                      key={tx.id}
-                      className="flex items-center justify-between py-2.5 text-sm"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <div className="truncate font-semibold text-slate-800">
-                          {tx.driver?.fullName ?? 'Driver'}{' '}
-                          <span className="text-xs font-normal text-slate-500">
-                            · {tx.type === 'WITHDRAWAL' ? 'Withdraw' : tx.type === 'REFUND' ? 'Refund' : `Seat ${tx.seatNumber ?? '-'}`}
+              {adminRole === 'SUPER_ADMIN' ? (
+                <>
+                  <div className="mb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">
+                        System Health &amp; Integrations
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Live runtime status across gateways &amp; security
+                      </p>
+                    </div>
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('settings')}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Settings <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-2.5 text-xs">
+                    <HealthRow
+                      label="Database & API"
+                      ok={system?.dbHealthy !== false}
+                      value={system?.dbHealthy === false ? 'Issue detected' : 'Connected'}
+                    />
+                    <HealthRow
+                      label="AddisPay Gateway"
+                      ok={Boolean(system?.addispayConfigured)}
+                      value={`${(system?.addispayMode ?? 'sandbox').toUpperCase()} · ${
+                        system?.addispayConfigured ? 'Configured' : 'Fallback'
+                      }`}
+                    />
+                    <HealthRow
+                      label="GeezSMS Provider"
+                      ok={Boolean(system?.smsConfigured)}
+                      value={system?.smsConfigured ? 'Token Active' : 'Not Configured'}
+                    />
+                    <HealthRow
+                      label="Failed Webhooks (24h)"
+                      ok={(system?.failedWebhooksLast24h ?? 0) === 0}
+                      value={String(system?.failedWebhooksLast24h ?? 0)}
+                    />
+                    <HealthRow
+                      label="Staff MFA Policy"
+                      ok={Boolean(system?.requireMfaForStaff)}
+                      value={system?.requireMfaForStaff ? 'Required' : 'Optional'}
+                    />
+                  </div>
+                </>
+              ) : adminRole === 'OPERATIONS' ? (
+                <>
+                  <div className="mb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">
+                        {(fleet?.pendingVerificationQueue?.length ?? 0) > 0
+                          ? 'Driver Verification Queue'
+                          : 'Recent Fleet Activity'}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        {(fleet?.pendingVerificationQueue?.length ?? 0) > 0
+                          ? 'Unverified drivers awaiting review'
+                          : 'Latest completed passenger seats'}
+                      </p>
+                    </div>
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('drivers')}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Open Drivers <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  {(fleet?.pendingVerificationQueue?.length ?? 0) > 0 ? (
+                    <div className="divide-y divide-slate-100 text-xs">
+                      {fleet!.pendingVerificationQueue!.map((d) => (
+                        <div
+                          key={d.id}
+                          className="flex items-center justify-between gap-2 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-bold text-slate-800">
+                              {d.fullName}
+                            </div>
+                            <div className="truncate text-[11px] text-slate-500">
+                              ID {d.driverCode} · {d.carModel} · {d.plateNumber}
+                            </div>
+                          </div>
+                          {onNavigateTab && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigateTab('drivers')}
+                              className="shrink-0 rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100"
+                            >
+                              Verify
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : data.recentTransactions.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500">
+                      No fleet rides recorded yet
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 text-xs">
+                      {data.recentTransactions.slice(0, 5).map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="flex items-center justify-between py-2.5"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="truncate font-semibold text-slate-800">
+                              {tx.driver?.fullName ?? 'Driver'} · Seat {tx.seatNumber ?? '-'}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {formatAddisDate(tx.createdAt, lang)}
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            Completed
                           </span>
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {formatAddisDate(tx.createdAt, lang)}
-                        </div>
-                      </div>
-                      <div
-                        className={`shrink-0 font-bold ${tx.type === 'WITHDRAWAL' || tx.type === 'REFUND'
-                          ? 'text-rose-600'
-                          : 'text-emerald-600'
-                          }`}
-                      >
-                        {tx.type === 'WITHDRAWAL' ? '−' : tx.type === 'REFUND' ? '' : '+'}
-                        {formatEtb(tx.amount)} Birr
-                      </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Recent Financial Ledger
+                    </h2>
+                    {adminRole === 'FINANCE' && onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('transactions')}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Open Ledger <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  {data.recentTransactions.length === 0 ? (
+                    <div className="py-12 text-center text-sm text-slate-500">
+                      No activity yet
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {data.recentTransactions.slice(0, 6).map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="flex items-center justify-between py-2.5 text-sm"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="truncate font-semibold text-slate-800">
+                              {tx.driver?.fullName ?? 'Driver'}{' '}
+                              <span className="text-xs font-normal text-slate-500">
+                                ·{' '}
+                                {tx.type === 'WITHDRAWAL'
+                                  ? 'Withdraw'
+                                  : tx.type === 'REFUND'
+                                    ? 'Refund'
+                                    : `Seat ${tx.seatNumber ?? '-'}`}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {formatAddisDate(tx.createdAt, lang)}
+                            </div>
+                          </div>
+                          <div
+                            className={`shrink-0 font-bold ${
+                              tx.type === 'WITHDRAWAL' || tx.type === 'REFUND'
+                                ? 'text-rose-600'
+                                : 'text-emerald-600'
+                            }`}
+                          >
+                            {tx.type === 'WITHDRAWAL' ? '−' : ''}
+                            {formatEtb(tx.amount)} Birr
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
 
-          {/* Cross-Department Short Reports (Tasks owned by other staff roles) */}
+          {/* Role-Tailored Queues & Cross-Department Short Reports */}
           <div className="grid gap-5 lg:grid-cols-2">
-            {/* Operations / Fleet Short Report — shown to System Admin, CEO, Finance Officer */}
-            {adminRole !== 'OPERATIONS' && fleet && (
+            {/* FINANCE ONLY: Active Financial Controls & Pending Payouts */}
+            {adminRole === 'FINANCE' && finance && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <Wallet className="h-4 w-4 text-emerald-600" />
+                      <span>Active Financial Controls &amp; Payouts</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Live commission &amp; driver withdrawal policy
+                    </p>
+                  </div>
+                  {onNavigateTab && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('settings')}
+                      className="text-xs font-bold text-sky-700 hover:underline"
+                    >
+                      Edit Settings
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+                  <MiniStat
+                    label="Commission"
+                    value={
+                      finance.commissionConfigured
+                        ? `${finance.commissionPercent.toFixed(2)}%`
+                        : 'Unset'
+                    }
+                  />
+                  <MiniStat
+                    label="Withdrawals"
+                    value={finance.withdrawalsEnabled ? 'Enabled' : 'Paused'}
+                  />
+                  <MiniStat
+                    label="Single Max"
+                    value={`${formatEtb(finance.maxWithdrawalBirr)}`}
+                  />
+                  <MiniStat
+                    label="Daily Limit"
+                    value={`${formatEtb(finance.dailyWithdrawalLimitBirr)}`}
+                  />
+                </div>
+
+                {finance.pendingWithdrawalItems.length > 0 ? (
+                  <div className="mt-4 border-t border-slate-100 pt-3">
+                    <div className="mb-2 flex items-center justify-between text-xs font-bold text-slate-700">
+                      <span>Pending Payout Requests</span>
+                      {onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('withdrawals')}
+                          className="text-sky-700 hover:underline"
+                        >
+                          Reconcile All
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-slate-100 text-xs">
+                      {finance.pendingWithdrawalItems.map((w) => (
+                        <div
+                          key={w.id}
+                          className="flex items-center justify-between py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-slate-800">
+                              {w.driverName} ({w.driverCode})
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {w.plateNumber} · {formatAddisDate(w.createdAt, lang)}
+                            </div>
+                          </div>
+                          <span className="shrink-0 font-bold text-amber-800">
+                            {formatEtb(w.amount)} Birr
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-slate-500">
+                    No pending driver withdrawal requests right now.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* SYSTEM ADMIN ONLY: Staff Governance & Recent Security Audit Feed */}
+            {adminRole === 'SUPER_ADMIN' && governance && (
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                        <FileText className="h-4 w-4 text-amber-600" />
+                        <span>Recent Security &amp; Audit Logs</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        System Admin audit stream ({governance.auditEvents24h ?? 0} events in 24h)
+                      </p>
+                    </div>
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('audit-logs')}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Full Audit Logs <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  {governance.recentAuditLogs.length === 0 ? (
+                    <p className="mt-4 text-center text-xs text-slate-400">
+                      No audit logs recorded yet
+                    </p>
+                  ) : (
+                    <div className="mt-3 divide-y divide-slate-100 text-xs">
+                      {governance.recentAuditLogs.slice(0, 5).map((log) => (
+                        <div
+                          key={log.id}
+                          className="flex items-center justify-between gap-2 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-mono font-semibold text-slate-800">
+                              {log.action}
+                            </div>
+                            <div className="truncate text-[11px] text-slate-500">
+                              {log.actorType} {log.actorId ? `· ${log.actorId}` : ''} ·{' '}
+                              {formatAddisDate(log.createdAt, lang)}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              log.status === 'SUCCESS'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                        <ShieldCheck className="h-4 w-4 text-sky-600" />
+                        <span>Staff Governance Summary</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        {governance.activeStaffCount} active of {governance.totalStaffCount} staff accounts
+                      </p>
+                    </div>
+                    {onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('users')}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Manage Staff <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+                    {(['SUPER_ADMIN', 'CEO', 'OPERATIONS', 'FINANCE'] as StaffRole[]).map(
+                      (r) => {
+                        const match = governance.staffByRole?.find((g) => g.role === r);
+                        return (
+                          <MiniStat
+                            key={r}
+                            label={ROLE_NAMES[r]}
+                            value={String(match?.count ?? 0)}
+                          />
+                        );
+                      },
+                    )}
+                  </div>
+                  <div className="mt-4 grid grid-cols-3 gap-2.5 border-t border-slate-100 pt-3 text-xs">
+                    <MiniStat
+                      label="Drivers Verified"
+                      value={`${data.stats.verifiedDrivers}/${data.stats.totalDrivers}`}
+                    />
+                    <MiniStat
+                      label="Active Campaigns"
+                      value={String(campaigns?.activeCount ?? 0)}
+                    />
+                    <MiniStat
+                      label="Open Payouts"
+                      value={String(data.stats.pendingWithdrawals ?? 0)}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Operations / Fleet Short Report — shown to CEO & Finance Officer */}
+            {(adminRole === 'CEO' || adminRole === 'FINANCE') && fleet && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                       <Car className="h-4 w-4 text-sky-600" />
@@ -553,9 +1001,35 @@ export function OverviewPage({
                       Managed by Operational Officer
                     </p>
                   </div>
-                  <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
-                    {fleet.activeTrips} Live Trips
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                      {fleet.activeTrips} Live Trips
+                    </span>
+                    {adminRole === 'CEO' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setDriversHistoryOpen(true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                        >
+                          <History className="h-3.5 w-3.5 text-sky-700" />
+                          <span>
+                            {lang === 'am' ? 'የአሽከርካሪዎች ታሪክ' : 'Drivers History'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRoutesHistoryOpen(true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                        >
+                          <History className="h-3.5 w-3.5 text-amber-700" />
+                          <span>
+                            {lang === 'am' ? 'የመስመሮች ታሪክ' : 'Routes History'}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
@@ -570,28 +1044,63 @@ export function OverviewPage({
               </div>
             )}
 
-            {/* Finance Short Report — shown to System Admin & CEO */}
-            {(adminRole === 'SUPER_ADMIN' || adminRole === 'CEO') && (
+            {/* Finance Short Report — shown to CEO */}
+            {adminRole === 'CEO' && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                       <Wallet className="h-4 w-4 text-emerald-600" />
                       <span>Finance &amp; Settlement Report</span>
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      Managed by Finance Officer
+                      Managed by Finance Officer · Withdrawals{' '}
+                      {finance?.withdrawalsEnabled ? 'Enabled' : 'Paused'}
                     </p>
                   </div>
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                    {data.stats.commissionConfigured ? 'Commission Set' : 'Unconfigured'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      {data.stats.commissionConfigured
+                        ? `${(finance?.commissionPercent ?? 0).toFixed(2)}% Fee`
+                        : 'Unconfigured'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMoneyHistoryOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      <History className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>
+                        {lang === 'am' ? 'የገንዘብ ታሪክ' : 'Money History'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawalsHistoryOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      <History className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>
+                        {lang === 'am' ? 'የወጪ ታሪክ' : 'Withdrawals History'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRefundsHistoryOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      <History className="h-3.5 w-3.5 text-rose-700" />
+                      <span>
+                        {lang === 'am' ? 'የተመላሽ ታሪክ' : 'Refunds History'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
                   <MiniStat label="Gross Fares" value={`${formatEtb(data.stats.grossVolume ?? 0)}`} />
-                  <MiniStat label="AddisPay Share" value={`${formatEtb(data.stats.addispayShareTotal ?? 0)}`} />
-                  <MiniStat label="TarifPay Share" value={`${formatEtb(data.stats.tarifpayShareTotal ?? 0)}`} />
+                  <MiniStat label="Driver Net" value={`${formatEtb(data.stats.driverNetVolume ?? 0)}`} />
+                  <MiniStat label="TarifPay Fee" value={`${formatEtb(data.stats.totalCommission ?? 0)}`} />
                   <MiniStat label="Pending Payouts" value={String(data.stats.pendingWithdrawals ?? 0)} />
                 </div>
                 <div className="mt-3 text-xs text-slate-500">
@@ -600,22 +1109,51 @@ export function OverviewPage({
               </div>
             )}
 
-            {/* Campaigns & Lottery Short Report — shown to System Admin, CEO, Finance Officer */}
-            {adminRole !== 'OPERATIONS' && campaigns && (
+            {/* Campaigns & Banners Status Report — shown to Operations, CEO, and Finance */}
+            {adminRole !== 'SUPER_ADMIN' && campaigns && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                       <Trophy className="h-4 w-4 text-amber-600" />
-                      <span>Campaigns &amp; Lottery Report</span>
+                      <span>
+                        {adminRole === 'OPERATIONS'
+                          ? 'Campaigns & Banners Status'
+                          : 'Campaigns & Lottery Report'}
+                      </span>
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      Prepared by Operational Officer
+                      {adminRole === 'OPERATIONS'
+                        ? `${campaigns.activeBannersCount ?? 0} active landing banners`
+                        : 'Prepared by Operational Officer'}
                     </p>
                   </div>
-                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                    {campaigns.totalValidEntries} Valid Entries
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                      {campaigns.totalValidEntries} Valid Entries
+                    </span>
+                    {adminRole === 'CEO' && (
+                      <button
+                        type="button"
+                        onClick={() => setCampaignsHistoryOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                      >
+                        <History className="h-3.5 w-3.5 text-amber-600" />
+                        <span>
+                          {lang === 'am' ? 'የዘመቻ ታሪክ' : 'Campaign History'}
+                        </span>
+                      </button>
+                    )}
+                    {adminRole === 'OPERATIONS' && onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('campaigns')}
+                        className="text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Manage
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-3 grid grid-cols-4 gap-2 text-xs">
@@ -631,10 +1169,14 @@ export function OverviewPage({
                       <div key={c.id} className="flex items-center justify-between gap-2 py-2">
                         <div className="min-w-0">
                           <div className="truncate font-bold text-slate-800">
-                            {c.name} <span className="font-mono text-[11px] text-slate-500">({c.code})</span>
+                            {c.name}{' '}
+                            <span className="font-mono text-[11px] text-slate-500">
+                              ({c.code})
+                            </span>
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {c.entriesCount} entries · Prizes: {c.passengerPrize ?? 'Car'} / {c.driverPrize ?? 'Car'}
+                            {c.entriesCount} entries · Prizes: {c.passengerPrize ?? 'Car'} /{' '}
+                            {c.driverPrize ?? 'Car'}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
@@ -660,31 +1202,48 @@ export function OverviewPage({
               </div>
             )}
 
-            {/* Refund Requests Report — shown to System Admin, CEO, and Operational Officer (Finance owns Refunds tab) */}
-            {adminRole !== 'FINANCE' && refunds && (
+            {/* Refund Requests Report / Settlement Queue — Operations, CEO, and Finance */}
+            {adminRole !== 'SUPER_ADMIN' && refunds && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                       <RotateCcw className="h-4 w-4 text-rose-600" />
-                      <span>Refund Requests Report</span>
+                      <span>
+                        {adminRole === 'FINANCE'
+                          ? 'Refund Settlement Queue'
+                          : 'Refund Requests Report'}
+                      </span>
                     </h3>
                     <p className="text-[11px] text-slate-500">
                       {adminRole === 'OPERATIONS'
                         ? 'Submit refund requests for Finance Officer / CEO review'
-                        : 'Two-step refunds settled by Finance Officer'}
+                        : adminRole === 'FINANCE'
+                          ? 'Review pending requests & record transfer reference after payout'
+                          : 'Two-step refunds settled by Finance Officer'}
                     </p>
                   </div>
-                  {canRequestRefunds && (
-                    <button
-                      type="button"
-                      onClick={() => setRefundModalOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#FDB82B] px-2.5 py-1.5 text-[11px] font-extrabold text-[#2B1D00] hover:bg-[#f0aa1e]"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Submit Refund Request
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {adminRole === 'FINANCE' && onNavigateTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('refunds')}
+                        className="text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Open Refunds
+                      </button>
+                    )}
+                    {canRequestRefunds && (
+                      <button
+                        type="button"
+                        onClick={() => setRefundModalOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#FDB82B] px-2.5 py-1.5 text-[11px] font-extrabold text-[#2B1D00] hover:bg-[#f0aa1e]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Submit Refund Request
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
@@ -709,7 +1268,8 @@ export function OverviewPage({
                         <div key={r.id} className="flex items-center justify-between gap-2 py-2">
                           <div className="min-w-0">
                             <div className="truncate font-semibold text-slate-800">
-                              <span className="font-mono">{r.merchOrderId}</span> · {formatEtb(r.grossAmount)} Birr
+                              <span className="font-mono">{r.merchOrderId}</span> ·{' '}
+                              {formatEtb(r.grossAmount)} Birr
                             </div>
                             <div className="truncate text-[11px] text-slate-500">
                               {r.driverName} · By {r.requestedByName}
@@ -752,7 +1312,7 @@ export function OverviewPage({
               </div>
             )}
 
-            {/* Governance & Audit Highlights — shown as Short Report on CEO & Finance Dashboards (System Admin owns full Audit Logs tab) */}
+            {/* Governance & Audit Highlights — CEO & Finance (System Admin has full card above) */}
             {(adminRole === 'CEO' || adminRole === 'FINANCE') && governance && (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                 <div className="flex items-center justify-between">
@@ -765,6 +1325,30 @@ export function OverviewPage({
                       Read-only audit feed · {governance.activeStaffCount} active staff accounts
                     </p>
                   </div>
+                  {adminRole === 'CEO' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setStaffHistoryOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                      >
+                        <History className="h-3.5 w-3.5 text-purple-700" />
+                        <span>
+                          {lang === 'am' ? 'የሰራተኞች ታሪክ' : 'Staff History'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSystemHistoryOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                      >
+                        <History className="h-3.5 w-3.5 text-sky-700" />
+                        <span>
+                          {lang === 'am' ? 'የስርዓት ታሪክ' : 'System History'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {governance.recentAuditLogs.length === 0 ? (
                   <p className="mt-4 text-center text-xs text-slate-400">
@@ -783,10 +1367,11 @@ export function OverviewPage({
                           </div>
                         </div>
                         <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${log.status === 'SUCCESS'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-rose-50 text-rose-700'
-                            }`}
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            log.status === 'SUCCESS'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-rose-50 text-rose-700'
+                          }`}
                         >
                           {log.status}
                         </span>
@@ -798,6 +1383,302 @@ export function OverviewPage({
             )}
           </div>
         </>
+      )}
+
+      {/* CEO Read-Only Staff & Role History Modal */}
+      {adminRole === 'CEO' && staffHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setStaffHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የሰራተኞች እና የሚና ታሪክ (ለማንበብ ብቻ)'
+                    : 'Staff & Role History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStaffHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <StaffHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only Money Settings History Modal */}
+      {adminRole === 'CEO' && moneyHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setMoneyHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የገንዘብ ቅንብር ታሪክ (ለማንበብ ብቻ)'
+                    : 'Money Settings History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoneyHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <MoneySettingsHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only System Settings History Modal */}
+      {adminRole === 'CEO' && systemHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setSystemHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የስርዓት ቅንብር ታሪክ (ለማንበብ ብቻ)'
+                    : 'System Settings History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSystemHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <SystemSettingsHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only Drivers & Verification History Modal */}
+      {adminRole === 'CEO' && driversHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setDriversHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የአሽከርካሪዎች ታሪክ (ለማንበብ ብቻ)'
+                    : 'Drivers & Verification History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDriversHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <DriverHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only Routes & Fares History Modal */}
+      {adminRole === 'CEO' && routesHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setRoutesHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የመስመሮች እና የታሪፍ ታሪክ (ለማንበብ ብቻ)'
+                    : 'Routes & Fares History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoutesHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <RouteHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only Campaigns & Lottery History Modal */}
+      {adminRole === 'CEO' && campaignsHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setCampaignsHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የዘመቻዎች እና የዕጣ ታሪክ (ለማንበብ ብቻ)'
+                    : 'Campaigns & Lottery History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCampaignsHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <CampaignHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only Withdrawals History Modal */}
+      {adminRole === 'CEO' && withdrawalsHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setWithdrawalsHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የወጪ ጥያቄዎች ታሪክ (ለማንበብ ብቻ)'
+                    : 'Withdrawals Status History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWithdrawalsHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <WithdrawalsHistorySection lang={lang} />
+          </div>
+        </div>
+      )}
+
+      {/* CEO Read-Only Refunds History Modal */}
+      {adminRole === 'CEO' && refundsHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setRefundsHistoryOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl bg-slate-50 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {lang === 'am'
+                    ? 'የተመላሽ ጥያቄዎች ታሪክ (ለማንበብ ብቻ)'
+                    : 'Refunds Status History (Read-Only)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'am'
+                    ? 'የዋና ሥራ አስፈጻሚ የክትትል እይታ'
+                    : 'CEO executive oversight view'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRefundsHistoryOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <RefundsHistorySection lang={lang} />
+          </div>
+        </div>
       )}
 
       {/* Operations Quick Refund Submission Modal */}
@@ -877,7 +1758,7 @@ export function OverviewPage({
         </div>
       )}
 
-      {/* CEO / System Admin Quick Legal Campaign Approval Modal */}
+      {/* CEO Quick Legal Campaign Approval Modal */}
       {approveCampaign && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <form
@@ -976,6 +1857,29 @@ export function OverviewPage({
   );
 }
 
+function HealthRow({
+  label,
+  value,
+  ok,
+}: {
+  label: string;
+  value: string;
+  ok: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+      <span className="font-semibold text-slate-700">{label}</span>
+      <span
+        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+          ok ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+        }`}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
@@ -991,25 +1895,50 @@ function KpiCard({
   value,
   sub,
   accent,
+  onClick,
 }: {
   icon: typeof Users;
   label: string;
   value: string;
   sub: string;
   accent: string;
+  onClick?: () => void;
 }) {
+  const interactive = Boolean(onClick);
+  const content = (
+    <div className="flex items-start justify-between">
+      <div>
+        <div className="text-xs font-bold tracking-wider text-slate-500 uppercase">
+          {label}
+        </div>
+        <div className="mt-2 text-2xl font-extrabold text-slate-900">
+          {value}
+        </div>
+        <div className="mt-1 text-xs text-slate-500">{sub}</div>
+      </div>
+      <div
+        className={`flex h-10 w-10 items-center justify-center rounded-xl ${accent}`}
+      >
+        <Icon className="h-5 w-5" />
+      </div>
+    </div>
+  );
+
+  if (interactive) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="w-full rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-[#FDB82B] hover:shadow-sm"
+      >
+        {content}
+      </button>
+    );
+  }
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-bold tracking-wide text-slate-500 uppercase">
-          {label}
-        </span>
-        <span className={`rounded-xl p-2 ${accent}`}>
-          <Icon className="h-4.5 w-4.5" />
-        </span>
-      </div>
-      <div className="mt-3 text-2xl font-bold text-slate-900">{value}</div>
-      <div className="mt-1 text-xs text-slate-500">{sub}</div>
+      {content}
     </div>
   );
 }

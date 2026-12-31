@@ -12,8 +12,14 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { asyncHandler, HttpError } from '../middleware/error';
 import { authRateLimiter } from '../middleware/rateLimit';
-import { recordAuditLog } from '../services/auditLog.service';
+import {
+  diffAuditValues,
+  maskAccountNumber,
+  recordAuditLog,
+  recordSensitiveAuditLog,
+} from '../services/auditLog.service';
 import { subscribeDriverEvents } from '../services/driverEvents.service';
+import { getDriversHistory } from '../services/history.service';
 import {
   exposeDevOtp,
   issueOtp,
@@ -148,13 +154,31 @@ driverRouter.get(
   }),
 );
 
+driverRouter.get(
+  '/history',
+  asyncHandler(async (req, res) => {
+    const result = await getDriversHistory({
+      driverId: req.driverId!,
+      eventType: req.query.eventType ? String(req.query.eventType) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      person: req.query.person ? String(req.query.person) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 15,
+    });
+    res.json(result);
+  }),
+);
+
 driverRouter.patch(
   '/profile',
   asyncHandler(async (req, res) => {
     const input = updateProfileSchema.parse(req.body);
     const existingDriver = await prisma.driver.findUnique({
       where: { id: req.driverId! },
-      select: { carModel: true, seatCount: true },
+      select: { fullName: true, carModel: true, seatCount: true, plateNumber: true },
     });
     const resolvedSeatCount =
       input.seatCount !== undefined
@@ -172,6 +196,37 @@ driverRouter.patch(
         plateNumber: input.plateNumber,
       },
     });
+
+    if (existingDriver) {
+      const diff = diffAuditValues(
+        {
+          fullName: existingDriver.fullName,
+          carModel: existingDriver.carModel,
+          seatCount: existingDriver.seatCount,
+          plateNumber: existingDriver.plateNumber,
+        },
+        {
+          fullName: updated.fullName,
+          carModel: updated.carModel,
+          seatCount: updated.seatCount,
+          plateNumber: updated.plateNumber,
+        },
+      );
+      if (diff.newValues) {
+        recordAuditLog({
+          actorType: 'DRIVER',
+          actorId: updated.driverCode,
+          action: 'DRIVER_PROFILE_UPDATED',
+          status: 'SUCCESS',
+          targetType: 'DRIVER',
+          targetId: updated.id,
+          previousValues: diff.previousValues,
+          newValues: diff.newValues,
+          details: `Driver ${updated.driverCode} updated profile`,
+          req,
+        });
+      }
+    }
 
     // Resize active trip seat map if vehicle type or seat count changed
     const newSeatCount = getSeatCountForCarModel(updated.carModel, updated.seatCount);
@@ -288,23 +343,44 @@ driverRouter.patch(
       input.otpCode,
     );
 
-    const updated = await prisma.driver.update({
-      where: { id: driver.id },
-      data: {
-        payoutAccountType: input.payoutAccountType,
-        payoutAccountNumber: input.payoutAccountNumber,
-        payoutAccountName: input.payoutAccountName,
-        payoutUpdatedAt: new Date(),
-      },
-    });
+    const updated = await prisma.$transaction(async (tx) => {
+      const nextDriver = await tx.driver.update({
+        where: { id: driver.id },
+        data: {
+          payoutAccountType: input.payoutAccountType,
+          payoutAccountNumber: input.payoutAccountNumber,
+          payoutAccountName: input.payoutAccountName,
+          payoutUpdatedAt: new Date(),
+        },
+      });
 
-    recordAuditLog({
-      actorType: 'DRIVER',
-      actorId: driver.driverCode,
-      action: 'DRIVER_PAYOUT_ACCOUNT_UPDATED',
-      status: 'SUCCESS',
-      req,
-      details: `${input.payoutAccountType} account updated`,
+      const diff = diffAuditValues(
+        {
+          payoutAccountType: driver.payoutAccountType,
+          payoutAccountNumber: driver.payoutAccountNumber,
+          payoutAccountName: driver.payoutAccountName,
+        },
+        {
+          payoutAccountType: nextDriver.payoutAccountType,
+          payoutAccountNumber: nextDriver.payoutAccountNumber,
+          payoutAccountName: nextDriver.payoutAccountName,
+        },
+      );
+
+      await recordSensitiveAuditLog(tx, {
+        actorType: 'DRIVER',
+        actorId: driver.driverCode,
+        action: 'DRIVER_PAYOUT_ACCOUNT_UPDATED',
+        status: 'SUCCESS',
+        targetType: 'DRIVER',
+        targetId: driver.id,
+        previousValues: diff.previousValues,
+        newValues: diff.newValues,
+        req,
+        details: `${nextDriver.payoutAccountType} account updated (${maskAccountNumber(nextDriver.payoutAccountNumber ?? '')})`,
+      });
+
+      return nextDriver;
     });
 
     res.json({

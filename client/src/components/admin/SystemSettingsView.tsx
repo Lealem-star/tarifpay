@@ -11,6 +11,7 @@ import {
   useUpdateSystemSettingsMutation,
 } from '../../store/api/tarifpayApi';
 import { toast as appToast } from '../ToastProvider';
+import { SystemSettingsHistorySection } from './SystemSettingsHistorySection';
 import type {
   Lang,
   SystemSettingsConfig,
@@ -23,7 +24,8 @@ type SystemTab =
   | 'Integrations'
   | 'Notifications'
   | 'System Health'
-  | 'Backups';
+  | 'Backups'
+  | 'History';
 
 const TABS: SystemTab[] = [
   'General',
@@ -32,6 +34,7 @@ const TABS: SystemTab[] = [
   'Notifications',
   'System Health',
   'Backups',
+  'History',
 ];
 
 const TAB_NOTES: Record<SystemTab, string> = {
@@ -45,6 +48,8 @@ const TAB_NOTES: Record<SystemTab, string> = {
   'System Health': 'ሰርቨር፣ API እና database መስራታቸውን መከታተያ።',
   Backups:
     'መረጃ ቢጠፋ ለመመለስ። Backup መኖሩ ብቻ አይበቃም፣ መመለስ እንደሚቻል መሞከር አለበት።',
+  History:
+    'የጥገና ሁኔታ፣ የደህንነት ፖሊሲ እና መሰረታዊ የስርዓት ቅንብሮች ታሪክ (ማን፣ ምን፣ መቼ እና ከምን ወደ ምን እንደቀየረ)።',
 };
 
 interface SystemSettingsViewProps {
@@ -324,6 +329,9 @@ export function SystemSettingsView({ lang = 'en' }: SystemSettingsViewProps) {
       </p>
 
       {/* Main Card Body */}
+      {activeTab === 'History' ? (
+        <SystemSettingsHistorySection lang={lang} />
+      ) : (
       <div className="overflow-x-auto rounded-[14px] border border-[#E5E9F0] bg-white px-5.5 py-1.5">
         {activeTab === 'General' && (
           <div className="divide-y divide-[#E5E9F0]">
@@ -713,6 +721,7 @@ export function SystemSettingsView({ lang = 'en' }: SystemSettingsViewProps) {
           </div>
         )}
       </div>
+      )}
 
       {/* Save / Reset Actions (Editable tabs only) */}
       {isEditableTab && (

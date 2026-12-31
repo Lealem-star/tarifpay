@@ -31,9 +31,11 @@ import type {
   Lang,
 } from '../../types';
 import { toast } from '../ToastProvider';
+import { DriverHistorySection } from './DriverHistorySection';
 import { EthiopianDatePicker } from './EthiopianDatePicker';
+import { RouteHistorySection } from './RouteHistorySection';
 
-type DetailTab = 'overview' | 'routes' | 'transactions' | 'profile';
+type DetailTab = 'overview' | 'routes' | 'transactions' | 'profile' | 'history';
 
 interface DriverPerformanceViewProps {
   driverId: string;
@@ -347,6 +349,7 @@ export function DriverPerformanceView({
                     ['routes', 'Routes & Activity'],
                     ['transactions', 'Transactions'],
                     ['profile', 'Profile'],
+                    ['history', lang === 'am' ? 'ታሪክ' : 'History'],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -733,6 +736,8 @@ export function DriverPerformanceView({
                     </div>
                   )}
                 </div>
+
+                <RouteHistorySection driverId={driver.id} lang={lang} />
               </div>
             )}
 
@@ -853,6 +858,10 @@ export function DriverPerformanceView({
                   </div>
                 )}
               </div>
+            )}
+
+            {tab === 'history' && (
+              <DriverHistorySection driverId={driver.id} lang={lang} />
             )}
           </section>
         </div>

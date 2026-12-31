@@ -5,19 +5,26 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
+  History,
   Languages,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Route,
+  Search,
   Ticket,
   Trophy,
   User,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from '../../components/ToastProvider';
 import { formatAddisDate, formatEtb, tr } from '../../lib/api';
-import { useGetPassengerEntriesQuery } from '../../store/api/tarifpayApi';
+import { formatEthiopianDateTime } from '../../lib/ethiopianCalendar';
+import {
+  useGetPassengerEntriesQuery,
+  useGetPassengerRefundHistoryQuery,
+} from '../../store/api/tarifpayApi';
 import type {
   Lang,
   PassengerEntriesResponse,
@@ -263,8 +270,46 @@ export function TravelHistoryPage({
   passenger: PassengerProfile;
   travels: TravelRecord[];
 }) {
+  const isAm = lang === 'am';
+  const [section, setSection] = useState<'travels' | 'refunds'>('travels');
+  const [refundStatus, setRefundStatus] = useState('ALL');
+  const [refundSearch, setRefundSearch] = useState('');
+  const [debouncedRefundSearch, setDebouncedRefundSearch] = useState('');
+  const [refundPage, setRefundPage] = useState(1);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedRefundSearch(refundSearch);
+      setRefundPage(1);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [refundSearch]);
+
+  const {
+    data: refundHistory,
+    isFetching: loadingRefunds,
+    error: refundQueryError,
+    refetch: refetchRefunds,
+  } = useGetPassengerRefundHistoryQuery({
+    status: refundStatus,
+    search: debouncedRefundSearch,
+    page: refundPage,
+    pageSize: 10,
+  });
+
+  const refundError =
+    refundQueryError && 'message' in refundQueryError
+      ? String(refundQueryError.message)
+      : refundQueryError
+        ? isAm
+          ? 'የተመላሽ ታሪክን መጫን አልተቻለም።'
+          : 'Failed to load refund history.'
+        : null;
+
   const avgCost =
     passenger.totalTrips > 0 ? passenger.totalSpent / passenger.totalTrips : 0;
+  const refundRows = refundHistory?.refunds ?? [];
+  const refundTimeline = refundHistory?.items ?? [];
 
   return (
     <div className="space-y-4 p-4">
@@ -286,13 +331,45 @@ export function TravelHistoryPage({
         />
       </div>
 
+      {/* Sub-navigation between Travels and Refund History */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setSection('travels')}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            section === 'travels'
+              ? 'bg-[#0B2239] text-white'
+              : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Route className="h-3.5 w-3.5" />
+          <span>{isAm ? 'የጉዞ ታሪክ' : 'Travels'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('refunds')}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            section === 'refunds'
+              ? 'bg-[#0B2239] text-white'
+              : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>
+            {isAm ? 'የተመላሽ ታሪክ' : 'Refund History'}
+            {refundRows.length > 0 ? ` (${refundRows.length})` : ''}
+          </span>
+        </button>
+      </div>
+
+      {section === 'travels' ? (
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
         <h3 className="text-base font-bold text-slate-900">
           {tr(lang, 'Recent Travels')}
         </h3>
         {travels.length === 0 ? (
           <p className="py-8 text-center text-sm text-slate-400">
-            No travels recorded yet.
+            {isAm ? 'እስካሁን ምንም ጉዞ አልተመዘገበም።' : 'No travels recorded yet.'}
           </p>
         ) : (
           <div className="mt-2 divide-y divide-slate-100">
@@ -320,6 +397,154 @@ export function TravelHistoryPage({
           </div>
         )}
       </div>
+      ) : (
+      <div className="space-y-3">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <History className="h-4 w-4 text-[#D99B00]" />
+              <span>{isAm ? 'የተመላሽ ጥያቄ ታሪክዎ' : 'Your Refund History'}</span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => void refetchRefunds()}
+              disabled={loadingRefunds}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700"
+            >
+              <RefreshCw className={`h-3 w-3 ${loadingRefunds ? 'animate-spin' : ''}`} />
+              <span>{tr(lang, 'Refresh')}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <div className="flex flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <Search className="h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={refundSearch}
+                onChange={(e) => setRefundSearch(e.target.value)}
+                placeholder={isAm ? 'ትዕዛዝ ወይም ምክንያት ይፈልጉ...' : 'Search order ref or reason...'}
+                className="w-full bg-transparent text-xs text-slate-800 outline-none"
+              />
+            </div>
+            <select
+              value={refundStatus}
+              onChange={(e) => {
+                setRefundStatus(e.target.value);
+                setRefundPage(1);
+              }}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-700 outline-none"
+            >
+              <option value="ALL">{isAm ? 'ሁሉም' : 'All Status'}</option>
+              <option value="PENDING">{isAm ? 'በመጠባበቅ ላይ' : 'Pending'}</option>
+              <option value="APPROVED">{isAm ? 'ጸድቋል' : 'Approved'}</option>
+              <option value="REJECTED">{isAm ? 'ውድቅ የተደረገ' : 'Rejected'}</option>
+              <option value="COMPLETED">{isAm ? 'ተጠናቋል' : 'Completed'}</option>
+            </select>
+          </div>
+
+          {refundError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {refundError}
+            </div>
+          )}
+
+          {refundRows.length > 0 && (
+            <div className="space-y-2 border-t border-slate-100 pt-2">
+              {refundRows.map((r) => (
+                <div
+                  key={r.refundId}
+                  className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-slate-900">
+                      {r.merchOrderId}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        r.status === 'COMPLETED'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : r.status === 'APPROVED'
+                            ? 'bg-sky-100 text-sky-700'
+                            : r.status === 'REJECTED'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {r.status}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-semibold text-slate-800">
+                    {r.grossAmount} · {r.driverName} (#{r.driverCode})
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600">{r.reason}</div>
+                  {r.transferReference && (
+                    <div className="mt-1 font-mono text-[11px] text-emerald-700">
+                      {isAm ? 'ማጣቀሻ፡ ' : 'Transfer Ref: '}
+                      {r.transferReference}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="border-t border-slate-100 pt-2">
+            {refundTimeline.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">
+                {isAm
+                  ? 'ምንም የተመላሽ ታሪክ አልተመዘገበም።'
+                  : 'No refund updates recorded for your account yet.'}
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {refundTimeline.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                  >
+                    <p className="font-semibold text-slate-900">
+                      {isAm ? item.summaryAm : item.summaryEn}
+                    </p>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      {formatEthiopianDateTime(item.createdAt, lang)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {(refundHistory?.totalPages ?? 1) > 1 && (
+            <div className="flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
+              <button
+                type="button"
+                disabled={refundPage <= 1}
+                onClick={() => setRefundPage((p) => Math.max(1, p - 1))}
+                className="rounded-lg border border-slate-200 px-3 py-1 font-bold text-slate-700 disabled:opacity-40"
+              >
+                {isAm ? 'ቀዳሚ' : 'Prev'}
+              </button>
+              <span className="font-bold text-slate-600">
+                {refundPage} / {refundHistory?.totalPages ?? 1}
+              </span>
+              <button
+                type="button"
+                disabled={refundPage >= (refundHistory?.totalPages ?? 1)}
+                onClick={() =>
+                  setRefundPage((p) =>
+                    Math.min(refundHistory?.totalPages ?? 1, p + 1),
+                  )
+                }
+                className="rounded-lg border border-slate-200 px-3 py-1 font-bold text-slate-700 disabled:opacity-40"
+              >
+                {isAm ? 'ቀጣይ' : 'Next'}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      )}
     </div>
   );
 }

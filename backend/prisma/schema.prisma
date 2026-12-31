@@ -314,18 +314,23 @@ model Transaction {
 }
 
 model AuditLog {
-  id        String   @id @default(cuid())
-  actorType String   @db.VarChar(24)
-  actorId   String?  @db.VarChar(128)
-  action    String   @db.VarChar(64)
-  status    String   @db.VarChar(16)
-  ip        String?  @db.VarChar(64)
-  userAgent String?  @db.VarChar(255)
-  details   String?  @db.VarChar(500)
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  actorType      String   @db.VarChar(24)
+  actorId        String?  @db.VarChar(128)
+  action         String   @db.VarChar(64)
+  status         String   @db.VarChar(16)
+  targetType     String?  @db.VarChar(48)
+  targetId       String?  @db.VarChar(128)
+  previousValues String?  @db.LongText
+  newValues      String?  @db.LongText
+  ip             String?  @db.VarChar(64)
+  userAgent      String?  @db.VarChar(255)
+  details        String?  @db.LongText
+  createdAt      DateTime @default(now())
 
   @@index([actorType, createdAt])
   @@index([action, createdAt])
+  @@index([targetType, targetId, createdAt])
 }
 
 model Campaign {
