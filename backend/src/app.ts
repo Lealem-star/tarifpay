@@ -49,6 +49,9 @@ export function createApp() {
   });
 
   app.use('/api/v1', apiRateLimiter, apiRouter);
+  app.use('/api/v1', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
   app.use(errorHandler);
 
   return app;

@@ -82,7 +82,7 @@ class _RootViewport extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        TarifPayLogo(width: 240, withWhiteCard: true),
+                        TarifPayLogo(width: 240),
                         SizedBox(height: 22),
                         SizedBox(
                           width: 28,

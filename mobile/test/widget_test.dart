@@ -333,4 +333,31 @@ void main() {
       expect(find.text('4'), findsNothing);
     },
   );
+
+  test('ApiClient converts HTML 404 response into clean ApiException without FormatException', () async {
+    final mockClient = MockClient(
+      (request) async => http.Response(
+        '<!DOCTYPE html><html lang="en"><body><pre>Cannot GET /api/v1/campaigns/driver/entries</pre></body></html>',
+        404,
+        headers: {'content-type': 'text/html; charset=utf-8'},
+      ),
+    );
+    final api = ApiClient(
+      httpClient: mockClient,
+      baseUrl: 'https://example.test/api/v1',
+    );
+
+    await expectLater(
+      () => api.get('/campaigns/driver/entries'),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 404)
+            .having(
+              (e) => e.message,
+              'message',
+              'This feature is not available on the server yet (HTTP 404).',
+            ),
+      ),
+    );
+  });
 }

@@ -36,6 +36,7 @@ class ApiClient {
 
   Map<String, String> _headers() => {
         'Content-Type': 'application/json',
+        'Accept': 'application/json',
         if (_token != null && _token!.isNotEmpty)
           'Authorization': 'Bearer $_token',
       };
@@ -82,17 +83,42 @@ class ApiClient {
     try {
       final response = await request().timeout(const Duration(seconds: 15));
       final bodyText = response.bodyBytes.isNotEmpty
-          ? utf8.decode(response.bodyBytes)
+          ? utf8.decode(response.bodyBytes, allowMalformed: true).trim()
           : '';
-      final decoded = bodyText.isNotEmpty
-          ? jsonDecode(bodyText) as Map<String, dynamic>
-          : <String, dynamic>{};
+
+      Map<String, dynamic> decoded = <String, dynamic>{};
+      var parsedJson = bodyText.isEmpty;
+      if (bodyText.isNotEmpty) {
+        try {
+          final raw = jsonDecode(bodyText);
+          if (raw is Map<String, dynamic>) {
+            decoded = raw;
+            parsedJson = true;
+          } else if (raw is Map) {
+            decoded = raw.map((k, v) => MapEntry(k.toString(), v));
+            parsedJson = true;
+          }
+        } on FormatException {
+          parsedJson = false;
+        }
+      }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        final serverError = decoded['error'] as String?;
+        final fallbackMessage = response.statusCode == 404
+            ? 'This feature is not available on the server yet (HTTP 404).'
+            : 'Server error (HTTP ${response.statusCode}). Please try again.';
         throw ApiException(
-          decoded['error'] as String? ?? 'Request failed (${response.statusCode})',
+          serverError ?? fallbackMessage,
           statusCode: response.statusCode,
           data: decoded,
+        );
+      }
+
+      if (!parsedJson) {
+        throw ApiException(
+          'Unexpected response from server. Please try again.',
+          statusCode: response.statusCode,
         );
       }
 

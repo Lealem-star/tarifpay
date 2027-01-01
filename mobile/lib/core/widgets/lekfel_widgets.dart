@@ -122,29 +122,11 @@ class TarifPayLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final image = Image.asset(
+    return Image.asset(
       'assets/images/tarifpay_logo.png',
       width: width,
       height: height,
       fit: BoxFit.contain,
-    );
-
-    if (!withWhiteCard) return image;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x14111A2E),
-            blurRadius: 18,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
-      child: image,
     );
   }
 }

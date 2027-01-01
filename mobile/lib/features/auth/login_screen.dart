@@ -161,7 +161,7 @@ class _LoginScreenState extends State<LoginScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Center(
-            child: TarifPayLogo(width: 210, withWhiteCard: true),
+            child: TarifPayLogo(width: 210),
           ),
           const SizedBox(height: 18),
           Text(
